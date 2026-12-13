@@ -189,6 +189,7 @@ def test_strategy_api_validates_and_persists_partial_updates(client: TestClient)
         "weights",
     }
     assert initial["strategy"]["preset"] == "balanced"
+    assert initial["strategy"]["max_daily_topics"] == 4
     assert initial["last_run"] is None
     assert initial["feedback_profile"]["starred_count"] == 1
     assert initial["feedback_profile"]["ignored_count"] == 0

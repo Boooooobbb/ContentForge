@@ -92,7 +92,7 @@ STRATEGY_PRESETS: dict[str, dict[str, Any]] = {
 DEFAULT_SCREENING_STRATEGY: dict[str, Any] = {
     "preset": "balanced",
     "window_hours": 48,
-    "max_daily_topics": 5,
+    "max_daily_topics": 4,
     "per_source_cap": 8,
     "min_material_chars": 40,
     "novelty_lookback_days": 7,

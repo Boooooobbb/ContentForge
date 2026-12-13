@@ -123,7 +123,7 @@ export const DEFAULT_TOPIC_STRATEGY_PRESETS: TopicStrategyPreset[] = [
 export const DEFAULT_TOPIC_SCREENING_STRATEGY: TopicScreeningStrategy = {
   preset: 'balanced',
   window_hours: 48,
-  max_daily_topics: 5,
+  max_daily_topics: 4,
   per_source_cap: 8,
   min_material_chars: 40,
   novelty_lookback_days: 7,

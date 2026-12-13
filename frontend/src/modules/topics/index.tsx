@@ -225,37 +225,43 @@ export function TopicsPage() {
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [heroText, activeView]);
 
+  const dailyRecommendLimit = Math.max(
+    1,
+    strategyState?.strategy.max_daily_topics ?? DEFAULT_TOPIC_SCREENING_STRATEGY.max_daily_topics,
+  );
+
+  const recommendedWritableTopics = useMemo(() => {
+    const writableCandidates = topics.filter((item) => isWritableStatus(item.status));
+    return sortTopicsByLens(writableCandidates, sortLens).slice(0, dailyRecommendLimit);
+  }, [topics, sortLens, dailyRecommendLimit]);
+
   const filterCounts = useMemo(() => {
     const counts: Record<TopicDeskFilter, number> = {
-      writable: 0,
+      writable: recommendedWritableTopics.length,
       starred: 0,
       drafted: 0,
       ignored: 0,
       all: topics.length,
     };
     for (const item of topics) {
-      if (isWritableStatus(item.status)) counts.writable += 1;
       if (item.status === 'starred') counts.starred += 1;
       if (item.status === 'drafted') counts.drafted += 1;
       if (item.status === 'ignored') counts.ignored += 1;
     }
     return counts;
-  }, [topics]);
+  }, [topics, recommendedWritableTopics]);
 
   const filteredTopics = useMemo(() => {
+    if (deskFilter === 'writable') {
+      return recommendedWritableTopics;
+    }
     const matched = topics.filter((item) => matchesDeskFilter(item, deskFilter));
     const active = matched.filter((item) => item.status !== 'ignored');
     const ignored = matched.filter((item) => item.status === 'ignored');
     return [...sortTopicsByLens(active, sortLens), ...sortTopicsByLens(ignored, sortLens)];
-  }, [topics, deskFilter, sortLens]);
+  }, [topics, deskFilter, sortLens, recommendedWritableTopics]);
 
-  const topRecommendedId = useMemo(() => {
-    const writableCandidates = sortTopicsByLens(
-      topics.filter((item) => isWritableStatus(item.status)),
-      sortLens,
-    );
-    return writableCandidates[0]?.id ?? null;
-  }, [topics, sortLens]);
+  const topRecommendedId = recommendedWritableTopics[0]?.id ?? null;
 
   const selectedTopicPair = useMemo<[TopicBriefing, TopicBriefing] | null>(() => {
     if (selectedForMerge.length !== 2) return null;
