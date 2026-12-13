@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
+from app.core import writing_memory
 from app.core.models import Article, RuntimeKV, Template, TopicBriefing, utcnow
 from app.core.responses import ArticleStatus, SelfRating
 from app.modules.articles.schemas import ArticlePublishRequest
@@ -279,10 +280,12 @@ def publish_and_review_article(
     article_id: int,
     payload: ArticlePublishRequest,
 ) -> dict[str, Any]:
-    article = db.get(Article, article_id)
+    article = db.get(Article, article_id, with_for_update=True)
     if article is None:
         raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
 
+    if payload.expected_updated_at and article.updated_at.isoformat() != payload.expected_updated_at:
+        raise HTTPException(status_code=409, detail="稿件已变化，请重新打开发布与复盘后确认终稿")
     next_status = payload.status.value if payload.status is not None else article.status
     next_url = (
         payload.publish_url
@@ -307,7 +310,13 @@ def publish_and_review_article(
     if payload.review_note is not None:
         article.review_note = payload.review_note
 
+    report = None
+    if next_status == ArticleStatus.PUBLISHED.value:
+        report = writing_memory.publication(db, article, payload)
     article.updated_at = utcnow()
     db.commit()
     db.refresh(article)
-    return _enrich_articles(db, [article])[0]
+    result = _enrich_articles(db, [article])[0]
+    if report is not None:
+        result["writing_report"] = report
+    return result

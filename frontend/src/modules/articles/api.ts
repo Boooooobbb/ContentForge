@@ -1,3 +1,4 @@
+import type { FinalReport } from '@/shared/WritingMemory';
 import { apiRequestWithFallback } from '@/shared/api';
 import {
   MOCK_ARTICLES,
@@ -22,6 +23,12 @@ export interface ArticleFilterParams {
 }
 
 export interface PublishBackfillPayload {
+  memory_id?: string;
+  learn_style?: boolean;
+  final_body?: string;
+  final_title?: string;
+  expected_updated_at?: string;
+  use_workspace?: boolean;
   status?: ArticleStatus;
   publish_url?: string;
   self_rating?: SelfRating | null;
@@ -145,7 +152,7 @@ export async function backfillArticlePublish(
   articleId: number,
   payload: PublishBackfillPayload,
   existingArticle: Article,
-): Promise<{ data: Article; fromMock: boolean }> {
+): Promise<{ data: Article & {writing_report?: FinalReport}; fromMock: boolean }> {
   return apiRequestWithFallback<Article>(
     `/articles/${articleId}/publish`,
     () => ({

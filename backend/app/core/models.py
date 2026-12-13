@@ -183,6 +183,37 @@ class Article(Base):
     )
 
 
+class DraftSnapshot(Base):
+    """Original variants are never rewritten by editing or variant selection."""
+
+    __tablename__ = "draft_snapshots"
+
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), primary_key=True)
+    generation: Mapped[int] = mapped_column(Integer, primary_key=True)
+    originals: Mapped[dict[str, Any]] = mapped_column(JSON)
+    ai_edits: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
+    scope: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FinalSnapshot(Base):
+    """One confirmed publication per article, independent of the editable copy."""
+
+    __tablename__ = "final_snapshots"
+
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), primary_key=True)
+    generation: Mapped[int] = mapped_column(Integer)
+    variant: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text)
+    external: Mapped[bool] = mapped_column(Boolean)
+    scope: Mapped[str] = mapped_column(Text)
+    profile: Mapped[str | None] = mapped_column(String(36), index=True)
+    signals: Mapped[list[str]] = mapped_column(JSON, default=list)
+    changes: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class RuntimeKV(Base):
     """Lightweight durable JSON key-value store for cloud/serverless module state."""
 

@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
+import { publicationMessage } from '@/shared/WritingMemory';
 import { useNavigate } from 'react-router-dom';
 import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import {
@@ -360,6 +361,7 @@ export function ArticlesPage() {
 
     try {
       const res = await backfillArticlePublish(articleId, payload, editingArticle);
+      if (res.fromMock && payload.expected_updated_at) throw new Error('未连接到服务器，终稿未保存，请重试。');
       const updated = res.data;
 
       setArticles((prev) => {
@@ -411,12 +413,13 @@ export function ArticlesPage() {
         variant: 'success',
         message:
           updated.status === 'published'
-            ? `《${updated.title}》已标记为「已发」并留存发布链接与复盘。`
+            ? (res.fromMock ? '当前仅更新演示数据，未保存写作记忆。' : publicationMessage(updated.writing_report))
             : `《${updated.title}》状态与复盘信息已更新。`,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '回填发布信息失败';
       setFeedback({ variant: 'error', message: msg });
+      throw err;
     } finally {
       setIsSubmittingBackfill(false);
     }

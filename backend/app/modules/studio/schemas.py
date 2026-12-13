@@ -9,7 +9,11 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from app.core.responses import ArticleStatus
 
 
-class StudioGenerateRequest(BaseModel):
+class WritingOptions(BaseModel):
+    memory_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+
+
+class StudioGenerateRequest(WritingOptions):
     """Generate a traceable first draft from topic + materials + active template."""
 
     topic_id: int = Field(..., ge=1)
@@ -26,7 +30,7 @@ class StudioGenerateRequest(BaseModel):
         return v.strip()
 
 
-class StudioRegenerateRequest(BaseModel):
+class StudioRegenerateRequest(WritingOptions):
     """Micro-loop regeneration (switch template / refine viewpoint or instruction)."""
 
     template_id: int | None = Field(default=None, ge=1)

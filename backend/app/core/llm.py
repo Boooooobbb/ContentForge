@@ -1228,6 +1228,29 @@ class MockLLMClient(LLMClient):
         variants = []
         count = max(1, min(3, variant_count))
         for index, (titles, opening, sections) in enumerate(schemes[:count]):
+            memory = template.get("writing_memory", {}) if not instruction else {}
+            if "question_title" in memory:
+                titles[0] = f"{titles[0].rstrip('？?')}，怎么判断？"
+            elif "plain_title" in memory:
+                titles[0] = titles[0].replace("？", "").replace("?", "")
+            if "question" in memory and "？" not in opening.replace(subject, ""):
+                opening = f"「{subject}」对你意味着什么？{opening}"
+            elif "direct" in memory:
+                opening = opening.replace("？", "。")
+            if "reader" in memory and "你" not in opening:
+                opening = f"你可以先看这个例子。{opening}"
+            if "first_person" in memory and not viewpoint:
+                sections[-1] = (sections[-1][0], f"我的判断是，{sections[-1][1]}")
+            if "caveat" in memory:
+                sections[-1] = (sections[-1][0], sections[-1][1] + "如果条件不同，需要重新核对。")
+            if "action" in memory:
+                ending = "下次遇到同类任务，先选一个环节，记录调整前后的差异。"
+            if "paragraphs" in memory:
+                opening = re.sub(r"([。？])(?=.)", r"\1\n\n", opening)
+            if "sentences" in memory:
+                opening = opening.replace("，", "。", 1)
+            if "plain" in memory:
+                opening = re.sub(r"^(?:值得注意的是|众所周知|总而言之)[，,]?", "", opening)
             template_sections = []
             for slot_index, (name, focus) in enumerate(slots):
                 fact = facts[(index + slot_index) % len(facts)] if facts else evidence

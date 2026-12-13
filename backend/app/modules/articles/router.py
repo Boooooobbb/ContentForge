@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.core import writing_memory
 from app.core.database import get_db
+from app.core.models import Article, Template
 from app.core.responses import ok
 from app.modules.articles import service
 from app.modules.articles.schemas import ArticlePublishRequest, WeeklyTargetUpdate
+from app.modules.studio.schemas import WritingOptions
 
 router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
@@ -58,6 +61,22 @@ def update_weekly_target(
 ) -> dict[str, Any]:
     """Update user-configurable weekly publishing target (must precede /{article_id})."""
     return ok(service.set_weekly_target(db, payload.weekly_target))
+
+
+@router.post("/writing-memory/{template_id}")
+def writing_summary(template_id: int, payload: WritingOptions, db: DbSession) -> dict[str, Any]:
+    template = db.get(Template, template_id)
+    if template is None:
+        raise HTTPException(404, "模板不存在")
+    return ok(writing_memory.summary(db, payload.memory_id, template))
+
+
+@router.get("/{article_id}/final")
+def inspect_final(article_id: int, db: DbSession) -> dict[str, Any]:
+    article = db.get(Article, article_id)
+    if article is None:
+        raise HTTPException(404, "稿件不存在")
+    return ok(writing_memory.inspect_final(db, article))
 
 
 @router.get("/{article_id}")

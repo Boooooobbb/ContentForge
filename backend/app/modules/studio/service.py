@@ -14,6 +14,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import writing_memory
 from app.core.draft_quality import evaluate_draft_quality
 from app.core.image_gen import (
     SUPPORTED_IMAGE_RATIOS,
@@ -701,7 +702,9 @@ async def generate_article_draft(
     variants = await _generate_variants(
         topic=topic_dict,
         materials=materials,
-        template=_serialize_template(template),
+        template=writing_memory.writing_template(
+            db, payload.memory_id, template, _serialize_template(template)
+        ),
         personal_viewpoint=payload.personal_viewpoint,
         variant_count=payload.variant_count,
         fallback_title=topic.title,
@@ -729,6 +732,7 @@ async def generate_article_draft(
     topic.updated_at = now
 
     db.flush()
+    writing_memory.remember_draft(db, article, template, variants)
     _save_variants(db, article.id, selected["id"], variants, writing_controls)
     db.commit()
     db.refresh(article)
@@ -807,7 +811,9 @@ async def regenerate_article_draft(
     variants = await _generate_variants(
         topic=topic_dict,
         materials=materials,
-        template=_serialize_template(template),
+        template=writing_memory.writing_template(
+            db, payload.memory_id, template, _serialize_template(template)
+        ),
         personal_viewpoint=viewpoint,
         instruction=instruction,
         variant_count=payload.variant_count,
@@ -822,6 +828,7 @@ async def regenerate_article_draft(
     article.generation_count = (article.generation_count or 1) + 1
     article.updated_at = utcnow()
 
+    writing_memory.remember_draft(db, article, template, variants)
     _save_variants(db, article.id, selected["id"], variants, writing_controls)
     _write_studio_state(db, _annotations_key(article.id), {"items": []})
     db.commit()
@@ -1046,6 +1053,7 @@ def _persist_annotation_revisions(
         _refresh_variant_quality(db, article, target, writing_controls["length_preset"])
         _save_variants(db, article_id, active_variant_id, variants, writing_controls)
     article.updated_at = utcnow()
+    writing_memory.record_ai_edits(db, article, variant_id, original_annotations, annotations)
     _write_studio_state(db, _annotations_key(article_id), {"items": annotations})
     db.commit()
     return article

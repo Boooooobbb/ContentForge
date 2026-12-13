@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memoryId, publicationMessage, WritingMemory } from '@/shared/WritingMemory';
+import { PublishBackfillModal } from '@/modules/articles/components/PublishBackfillModal';
+import { backfillArticlePublish, type PublishBackfillPayload } from '@/modules/articles/api';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import { emitWeeklyTargetUpdated, fetchWeeklyTarget } from '@/shared/weeklyTarget';
@@ -133,6 +136,10 @@ function parsePositiveInt(raw: string | null): number | null {
 
 export function StudioPage() {
   const navigate = useNavigate();
+  const [useMemory, setUseMemory] = useState(true);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [memoryVersion, setMemoryVersion] = useState(0);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const queryTopicId = parsePositiveInt(searchParams.get('topicId'));
@@ -563,6 +570,7 @@ export function StudioPage() {
         personal_viewpoint: personalViewpoint.trim(),
         length_preset: lengthPreset,
         style_preset: stylePreset,
+        memory_id: useMemory ? memoryId : undefined,
       };
       const fallbackDeps = { topic, materials: selectedMaterials, template: selectedTemplate };
       const res = article
@@ -607,6 +615,7 @@ export function StudioPage() {
           material_ids: selectedMaterialIds,
           length_preset: lengthPreset,
           style_preset: stylePreset,
+          memory_id: useMemory ? memoryId : undefined,
         },
         {
           existingArticle: article,
@@ -691,17 +700,47 @@ export function StudioPage() {
     }
   }, [article, actionsDisabled, startArticleMutation, isCurrentMutation, persistEditor]);
 
+  const openPublication = async () => {
+    if (!article || actionsDisabled || (hasUnsavedChanges && !await handleSave())) return;
+    setPublishOpen(true);
+  };
+
+  const publish = async (id: number, payload: PublishBackfillPayload) => {
+    if (!article || publishing) return;
+    setPublishing(true);
+    try {
+      const res = await backfillArticlePublish(id, payload, article);
+      if (res.fromMock) throw new Error('未连接到服务器，终稿未保存。');
+      const updated = res.data;
+      setArticle({ ...article, ...updated });
+      setDraftStatus(updated.status);
+      invalidateCache('articles:');
+      invalidateCache('studio:');
+      setMemoryVersion(v => v + 1);
+      setPublishOpen(false);
+      setFeedback({ variant: 'success', message: publicationMessage(updated.writing_report) });
+      void fetchWeeklyTarget().then(({ data }) => emitWeeklyTargetUpdated({
+        weeklyTarget: data.weekly_target, publishedCount: data.published_count,
+      }));
+    } catch (error) {
+      setFeedback({variant: 'error', message: error instanceof Error ? error.message : '终稿保存失败'});
+      throw error;
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   // Global Ctrl+S / Cmd+S shortcut
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (!publishOpen && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
         void handleSave();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSave]);
+  }, [handleSave, publishOpen]);
 
   const handleOpenDedicatedPage = async () => {
     if (actionsDisabled) return;
@@ -1135,7 +1174,10 @@ export function StudioPage() {
                 <select
                   value={draftStatus}
                   disabled={actionsDisabled}
-                  onChange={(e) => setDraftStatus(e.target.value as ArticleStatus)}
+                  onChange={(e) => {
+                    if (e.target.value === 'published') void openPublication();
+                    else setDraftStatus(e.target.value as ArticleStatus);
+                  }}
                   aria-label="稿件状态"
                   className="rounded-[6px] border border-[#d1d1cd] bg-[#fdfbfa] px-2 py-0.5 text-[11px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none"
                 >
@@ -1223,9 +1265,10 @@ export function StudioPage() {
                 onClick: handleDownloadMarkdown,
               },
               {
-                label: '回填发布链接',
-                hidden: !article || draftStatus !== 'published',
-                onClick: () => navigate('/articles'),
+                label: '发布与复盘',
+                hidden: !article,
+                disabled: actionsDisabled,
+                onClick: () => void openPublication(),
               },
             ]}
           />
@@ -1257,6 +1300,8 @@ export function StudioPage() {
       </header>
 
       {/* Slim Dismissible Notice Strip */}
+      <PublishBackfillModal open={publishOpen} article={article} submitting={publishing}
+        onClose={() => setPublishOpen(false)} onSubmit={publish} />
       {(fromMock || feedback) && (
         <div className="shrink-0 space-y-2 border-b border-[#e5e3de] bg-[#faf8f5] px-4 py-2">
           {fromMock && (
@@ -1466,6 +1511,9 @@ export function StudioPage() {
                       </select>
                     </div>
                   </div>
+
+                  <WritingMemory key={memoryVersion} templateId={selectedTemplateId}
+                    enabled={useMemory} onChange={setUseMemory} disabled={actionsDisabled} />
 
                   <div className="space-y-2 border-t border-[#e5e3de] pt-3">
                     <div className="flex items-center justify-between text-[12px] font-normal text-[#72706b]">
