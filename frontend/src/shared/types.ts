@@ -270,6 +270,67 @@ export interface TrialPreviewResult {
   alignment_note: string;
 }
 
+export interface ArticleStructureHeading {
+  level: number;
+  text: string;
+}
+
+export interface DeconstructedArticleInfo {
+  url: string;
+  title: string;
+  author: string;
+  publish_date: string | null;
+  word_count: number;
+  paragraph_count: number;
+  heading_count: number;
+  image_count: number;
+  code_block_count: number;
+  headings: ArticleStructureHeading[];
+  opening: string;
+  ending: string;
+}
+
+export interface StructureMapItem {
+  original_section: string;
+  abstract_role: string;
+}
+
+export interface PacingNotes {
+  opening_strategy: string;
+  paragraph_rhythm: string;
+  heading_style: string;
+  ending_strategy: string;
+}
+
+export interface TemplateDeconstructRequest {
+  url?: string;
+  manual_title?: string;
+  manual_content?: string;
+  category_override?: TemplateCategory | null;
+  highlight_note?: string;
+  source_article_id?: number | null;
+}
+
+export interface TemplateDeconstructResult extends TemplateExtractResult {
+  needs_manual_paste: boolean;
+  blocked: boolean;
+  fetch_error: string | null;
+  source_mode?: 'url_fetch' | 'manual_paste' | 'prefill_article';
+  article_info: DeconstructedArticleInfo;
+  genre_confidence?: number;
+  category_reasons: string[];
+  structure_map: StructureMapItem[];
+  pacing_notes: PacingNotes;
+  source_article_id?: number | null;
+}
+
+export interface SeedPresetsResult {
+  inserted_count: number;
+  skipped_count: number;
+  inserted: Template[];
+  templates: Template[];
+}
+
 export interface CitationItem {
   ref_index: number;
   material_id: number | null;

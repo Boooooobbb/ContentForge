@@ -23,6 +23,7 @@ from app.core.draft_quality import (
 )
 from app.core.prompts import (
     VARIANT_BLUEPRINTS,
+    build_deconstruct_article_prompt,
     build_draft_prompt,
     build_extract_template_prompt,
     build_revise_selection_prompt,
@@ -82,6 +83,18 @@ class LLMClient(ABC):
         self, category: str, sample_articles: list[str], highlight_note: str = ""
     ) -> dict[str, Any]:
         """Reverse-engineer a de-contextualized structural skeleton from 1-3 benchmark posts."""
+
+    @abstractmethod
+    async def deconstruct_article(
+        self,
+        article_info: dict[str, Any],
+        genre_guess: dict[str, Any],
+        playbook: dict[str, Any],
+        *,
+        category_override: str | None = None,
+        highlight_note: str = "",
+    ) -> dict[str, Any]:
+        """Deconstruct a fetched/pasted article into genre, structure map, pacing, and skeleton."""
 
     @abstractmethod
     async def generate_draft(
@@ -819,6 +832,142 @@ class MockLLMClient(LLMClient):
             "tone_style": "克制、务实、说人话，先给结论再拆过程，像一线实战者在复盘而非宏大叙事",
             "forbidden_words": ["颠覆", "震撼", "炸裂", "史诗级", "吊打", "全网疯传", "家人们"],
             "case_preferences": "优先引用一手开源项目、官方文档、真实工作流耗时对比与可核验数据",
+            "extraction_rationale": rationale,
+        }
+
+    async def deconstruct_article(
+        self,
+        article_info: dict[str, Any],
+        genre_guess: dict[str, Any],
+        playbook: dict[str, Any],
+        *,
+        category_override: str | None = None,
+        highlight_note: str = "",
+    ) -> dict[str, Any]:
+        guessed_cat = str(genre_guess.get("category") or TemplateCategory.DEEP_DIVE.value)
+        resolved_cat = (
+            category_override if category_override in _CATEGORY_LABELS else guessed_cat
+        )
+        cat_label = _CATEGORY_LABELS.get(resolved_cat, "深度拆解")
+
+        raw_headings = [
+            str(h.get("text") or "").strip()
+            for h in (article_info.get("headings") or [])
+            if isinstance(h, dict) and str(h.get("text") or "").strip()
+        ]
+        playbook_slots = list(playbook.get("argument_slots") or [])
+        structure_map: list[dict[str, str]] = [
+            {
+                "original_section": "开篇导语与破题",
+                "abstract_role": str(
+                    (playbook.get("opening_hook") or {}).get("hook_type")
+                    or "事实抛锚 + 核心命题引出"
+                ),
+            }
+        ]
+        if raw_headings:
+            for idx, head_text in enumerate(raw_headings[:8]):
+                slot_ref = (
+                    playbook_slots[min(idx, len(playbook_slots) - 1)]
+                    if playbook_slots
+                    else {}
+                )
+                role = str(
+                    slot_ref.get("progression_logic")
+                    or slot_ref.get("slot_name")
+                    or f"递进论证模块 #{idx + 1}"
+                )
+                structure_map.append(
+                    {
+                        "original_section": _clean_text(head_text, 48),
+                        "abstract_role": role,
+                    }
+                )
+        else:
+            for slot in playbook_slots[:3]:
+                structure_map.append(
+                    {
+                        "original_section": "正文推进段落",
+                        "abstract_role": str(
+                            slot.get("progression_logic") or slot.get("slot_name") or "核心论证"
+                        ),
+                    }
+                )
+        structure_map.append(
+            {
+                "original_section": "全文收尾",
+                "abstract_role": _clean_text(
+                    str(playbook.get("ending_action") or "观点收束 + 互动行动"), 70
+                ),
+            }
+        )
+
+        word_count = int(article_info.get("word_count") or 0)
+        para_count = int(article_info.get("paragraph_count") or 0)
+        heading_count = int(article_info.get("heading_count") or 0)
+        image_count = int(article_info.get("image_count") or 0)
+        code_count = int(article_info.get("code_block_count") or 0)
+
+        pacing_guide = dict(playbook.get("pacing_guide") or {})
+        pacing_notes = {
+            "opening_strategy": str(
+                pacing_guide.get("opening_strategy") or "结论或反差事实先行，快速建立阅读钩子"
+            ),
+            "paragraph_rhythm": (
+                f"{pacing_guide.get('paragraph_rhythm', '短段快节奏推进')}（实测 {word_count} 字 / {para_count} 段，段均约 {max(1, word_count // max(1, para_count))} 字）"
+            ),
+            "heading_style": (
+                f"{pacing_guide.get('heading_style', '结构化小标题切分')}（共 {heading_count} 节 · {image_count} 图 · {code_count} 代码块）"
+            ),
+            "ending_strategy": str(
+                pacing_guide.get("ending_strategy") or playbook.get("ending_action") or "收束判断 + 互动提问"
+            ),
+        }
+
+        reasons = [str(r) for r in (genre_guess.get("reasons") or []) if str(r).strip()]
+        if category_override and category_override != guessed_cat:
+            reasons = [
+                f"人工指定按「{cat_label}」体裁套用拆解范式",
+                *reasons[:2],
+            ]
+        elif not reasons:
+            reasons = [f"综合篇幅与章节结构判定为「{cat_label}」"]
+
+        highlight_clause = (
+            f"；结合人工高亮备注「{_clean_text(highlight_note, 60)}」"
+            if highlight_note.strip()
+            else ""
+        )
+        rationale = (
+            f"已基于《{_clean_text(str(article_info.get('title') or '输入文章'), 40)}》"
+            f"（{word_count} 字 · {para_count} 段 · {heading_count} 节 · {image_count} 图）完成结构拆解，"
+            f"判定体裁为「{cat_label}」（范式：{playbook.get('paradigm', '')}）{highlight_clause}，"
+            f"已全部去内容化剥离原文专有名词并保留【…】可替换槽位。"
+        )
+
+        return {
+            "suggested_name": str(
+                playbook.get("archetype_name") or f"{cat_label} · 拆解复用骨架"
+            ),
+            "category": resolved_cat,
+            "category_reasons": reasons[:3],
+            "structure_map": structure_map,
+            "pacing_notes": pacing_notes,
+            "title_formulas": list(playbook.get("title_formulas") or []),
+            "opening_hook": dict(playbook.get("opening_hook") or {}),
+            "argument_slots": [dict(slot) for slot in playbook_slots],
+            "case_citation_rules": str(
+                playbook.get("case_citation_rules")
+                or "每个核心论点至少绑定 1 条真实素材并标 [n]，严禁杜撰。"
+            ),
+            "ending_action": str(
+                playbook.get("ending_action") or "用凝练结论收尾并抛出具体互动提问。"
+            ),
+            "tone_style": str(playbook.get("tone_style") or "克制、务实、有清晰一线判断"),
+            "forbidden_words": list(playbook.get("forbidden_words") or ["颠覆", "震惊", "史诗级"]),
+            "case_preferences": str(
+                playbook.get("case_preferences") or "优先引用可核验时间线、官方文档与实测对比"
+            ),
             "extraction_rationale": rationale,
         }
 
@@ -1624,6 +1773,79 @@ class OpenAICompatibleLLMClient(LLMClient):
                 logger.warning("OpenAI extract_template failed (%s); falling back to mock.", exc)
                 return await self._fallback.extract_template(category, sample_articles, highlight_note)
             logger.error("LLM extract_template failed (model=%s): %s", self.model, exc)
+            raise _translate_llm_error(
+                exc, model=self.model, base_url=self.base_url, timeout=self.timeout
+            ) from exc
+
+    async def deconstruct_article(
+        self,
+        article_info: dict[str, Any],
+        genre_guess: dict[str, Any],
+        playbook: dict[str, Any],
+        *,
+        category_override: str | None = None,
+        highlight_note: str = "",
+    ) -> dict[str, Any]:
+        try:
+            bundle = build_deconstruct_article_prompt(
+                article_info,
+                genre_guess,
+                playbook,
+                category_override=category_override,
+                highlight_note=highlight_note,
+            )
+            with _with_temperature(bundle.temperature):
+                data = await self._call_json(
+                    bundle.system_prompt, bundle.user_prompt, max_tokens=bundle.max_tokens
+                )
+            required = {"suggested_name", "title_formulas", "opening_hook", "argument_slots"}
+            if not required.issubset(data.keys()):
+                raise ValueError("LLM deconstruct_article response missing required fields")
+
+            baseline = await self._fallback.deconstruct_article(
+                article_info,
+                genre_guess,
+                playbook,
+                category_override=category_override,
+                highlight_note=highlight_note,
+            )
+            if category_override and category_override in _CATEGORY_LABELS:
+                data["category"] = category_override
+            elif data.get("category") not in _CATEGORY_LABELS:
+                data["category"] = baseline["category"]
+
+            if not isinstance(data.get("category_reasons"), list) or not data["category_reasons"]:
+                data["category_reasons"] = baseline["category_reasons"]
+            if not isinstance(data.get("structure_map"), list) or not data["structure_map"]:
+                data["structure_map"] = baseline["structure_map"]
+            if not isinstance(data.get("pacing_notes"), dict):
+                data["pacing_notes"] = baseline["pacing_notes"]
+            else:
+                for pkey, pval in baseline["pacing_notes"].items():
+                    data["pacing_notes"].setdefault(pkey, pval)
+
+            for field in (
+                "case_citation_rules",
+                "ending_action",
+                "tone_style",
+                "forbidden_words",
+                "case_preferences",
+                "extraction_rationale",
+            ):
+                if not data.get(field):
+                    data[field] = baseline[field]
+            return data
+        except Exception as exc:
+            if self.fallback_to_mock:
+                logger.warning("OpenAI deconstruct_article failed (%s); falling back to mock.", exc)
+                return await self._fallback.deconstruct_article(
+                    article_info,
+                    genre_guess,
+                    playbook,
+                    category_override=category_override,
+                    highlight_note=highlight_note,
+                )
+            logger.error("LLM deconstruct_article failed (model=%s): %s", self.model, exc)
             raise _translate_llm_error(
                 exc, model=self.model, base_url=self.base_url, timeout=self.timeout
             ) from exc

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.config import settings
 from app.core.responses import TemplateCategory, TemplateStatus
@@ -117,6 +117,42 @@ class TemplateExtractRequest(BaseModel):
     @classmethod
     def clean_note(cls, v: str) -> str:
         return v.strip()
+
+
+class TemplateFetchUrlRequest(BaseModel):
+    """Fetch and parse article structure from a URL (WeChat or web)."""
+
+    url: str = Field(..., min_length=1, max_length=2000)
+
+    @field_validator("url")
+    @classmethod
+    def clean_url(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("请输入公众号或文章链接")
+        return cleaned
+
+
+class TemplateDeconstructRequest(BaseModel):
+    """Deconstruct an article URL (or manual fallback text) into a 4-genre template skeleton."""
+
+    url: str = Field(default="", max_length=2000)
+    manual_title: str = Field(default="", max_length=300)
+    manual_content: str = Field(default="", max_length=80000)
+    category_override: TemplateCategory | None = Field(default=None)
+    highlight_note: str = Field(default="", max_length=500)
+    source_article_id: int | None = Field(default=None)
+
+    @field_validator("url", "manual_title", "manual_content", "highlight_note")
+    @classmethod
+    def strip_text(cls, v: str) -> str:
+        return v.strip()
+
+    @model_validator(mode="after")
+    def require_url_or_manual_content(self) -> TemplateDeconstructRequest:
+        if not self.url and not self.manual_content:
+            raise ValueError("请粘贴公众号 / 文章链接，或粘贴原文内容")
+        return self
 
 
 class TrialPreviewRequest(BaseModel):

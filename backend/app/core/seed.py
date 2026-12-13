@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -31,6 +32,7 @@ from app.core.responses import (
 
 AIHOT_SOURCE_URL = "https://aihot.news/feed/full.xml"
 AIHOT_MIGRATION_KV_KEY = "builtin_source_migrated:aihot_news_v1"
+DECONSTRUCT_PRESETS_MIGRATION_KV_KEY = "builtin_templates_migrated:deconstruct_presets_v1"
 
 
 def _new_aihot_source(*, ip_topic: str) -> Source:
@@ -74,6 +76,78 @@ def ensure_builtin_sources(db: Session) -> bool:
         db.rollback()
         return False
     return inserted
+
+
+def seed_deconstruct_preset_templates(
+    db: Session, *, respect_migration_flag: bool = False
+) -> dict[str, Any]:
+    """Idempotently seed the 4 genre deconstruction presets without resurrecting user deletions."""
+    from app.modules.templates.deconstructor import build_builtin_deconstruct_presets
+
+    if respect_migration_flag and db.get(RuntimeKV, DECONSTRUCT_PRESETS_MIGRATION_KV_KEY) is not None:
+        return {"inserted_count": 0, "skipped_count": 4, "inserted": []}
+
+    presets = build_builtin_deconstruct_presets()
+    existing_names = {str(row[0]) for row in db.query(Template.name).all()}
+
+    now = datetime.now(UTC)
+    inserted_models: list[Template] = []
+    skipped_count = 0
+
+    for preset in presets:
+        if preset["name"] in existing_names:
+            skipped_count += 1
+            continue
+        tpl = Template(
+            name=preset["name"],
+            category=preset["category"],
+            target_ip=preset["target_ip"],
+            status=preset["status"],
+            title_formulas=preset["title_formulas"],
+            opening_hook=preset["opening_hook"],
+            argument_slots=preset["argument_slots"],
+            case_citation_rules=preset["case_citation_rules"],
+            ending_action=preset["ending_action"],
+            tone_style=preset["tone_style"],
+            forbidden_words=preset["forbidden_words"],
+            case_preferences=preset["case_preferences"],
+            extraction_rationale=preset["extraction_rationale"],
+            source_article_id=None,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(tpl)
+        inserted_models.append(tpl)
+
+    kv_row = db.get(RuntimeKV, DECONSTRUCT_PRESETS_MIGRATION_KV_KEY)
+    if kv_row is None:
+        db.add(
+            RuntimeKV(
+                key=DECONSTRUCT_PRESETS_MIGRATION_KV_KEY,
+                value={"migrated": True, "preset_names": [p["name"] for p in presets]},
+            )
+        )
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"inserted_count": 0, "skipped_count": len(presets), "inserted": []}
+
+    for tpl in inserted_models:
+        db.refresh(tpl)
+
+    return {
+        "inserted_count": len(inserted_models),
+        "skipped_count": skipped_count,
+        "inserted": inserted_models,
+    }
+
+
+def ensure_builtin_preset_templates(db: Session) -> bool:
+    """Backfill the 4 deconstruct genre preset templates once on existing databases."""
+    result = seed_deconstruct_preset_templates(db, respect_migration_flag=True)
+    return int(result["inserted_count"]) > 0
 
 
 def _hash_url(url: str) -> str:

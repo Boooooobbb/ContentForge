@@ -26,6 +26,7 @@ import {
   fetchArticleById,
   listTemplates,
   listTopicsForTrial,
+  seedPresetTemplates,
   updateTemplate,
   updateTemplateStatus,
 } from './api';
@@ -75,6 +76,7 @@ export function TemplatesPage() {
 
   const [trialTemplate, setTrialTemplate] = useState<Template | null>(null);
   const [togglingTemplateId, setTogglingTemplateId] = useState<number | null>(null);
+  const [seedingPresets, setSeedingPresets] = useState(false);
 
   const [focusedTemplateId, setFocusedTemplateId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
@@ -354,6 +356,36 @@ export function TemplatesPage() {
     });
   };
 
+  const handleSeedPresets = async () => {
+    setSeedingPresets(true);
+    try {
+      const res = await seedPresetTemplates();
+      if (res.fromMock) setIsMockMode(true);
+      invalidateCache('templates:');
+      invalidateCache('studio:');
+      invalidateCache('topics:');
+      setTemplates(res.data.templates);
+      setFeedback({
+        variant: 'success',
+        title:
+          res.data.inserted_count > 0
+            ? `已导入 ${res.data.inserted_count} 套体裁范式`
+            : '4 套体裁范式均已在库中',
+        message:
+          res.data.inserted_count > 0
+            ? `新增导入 ${res.data.inserted_count} 套标准体裁模板（跳过已存在 ${res.data.skipped_count} 套），可直接用于写作或再校准。`
+            : '快讯速评、深度拆解、工具实测、观点对垒 4 套基础体裁范式均已就绪，无需重复导入。',
+      });
+    } catch (err) {
+      setFeedback({
+        variant: 'error',
+        message: err instanceof Error ? err.message : '导入 4 套体裁范式失败，请稍后重试',
+      });
+    } finally {
+      setSeedingPresets(false);
+    }
+  };
+
   const focusedTemplate = useMemo(
     () =>
       focusedTemplateId !== null
@@ -383,15 +415,26 @@ export function TemplatesPage() {
                 void ensureTopicsLoaded();
               }}
             >
-              从爆款提炼
+              公众号拆解提炼
             </Button>
+            <ActionMenu
+              size="sm"
+              ariaLabel="模板库更多操作"
+              items={[
+                {
+                  label: seedingPresets ? '正在导入范式…' : '导入 4 套体裁范式',
+                  disabled: seedingPresets,
+                  onClick: () => void handleSeedPresets(),
+                },
+              ]}
+            />
           </>
         }
       />
 
       {isMockMode ? (
         <p className="text-[12px] text-[#92918b]">
-          当前正在使用内置示例模板预览，支持完整体验「从爆款提炼」与试写验证。
+          当前正在使用内置示例模板预览，支持完整体验「公众号拆解提炼」与试写验证。
         </p>
       ) : null}
 
@@ -475,7 +518,7 @@ export function TemplatesPage() {
       ) : filteredTemplates.length === 0 ? (
         <EmptyState
           title="当前筛选条件下暂无模板"
-          description="点击「从爆款提炼」投喂 1–3 篇标杆爆文，自动抽离结构骨架并完成风格迁移。"
+          description="点击「公众号拆解提炼」粘贴文章链接或导入 4 套体裁范式，快速抽离零品牌专有名词的可复用结构骨架。"
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Button
@@ -483,9 +526,10 @@ export function TemplatesPage() {
                 onClick={() => {
                   setPrefillArticle(null);
                   setExtractModalOpen(true);
+                  void ensureTopicsLoaded();
                 }}
               >
-                从爆款提炼
+                公众号拆解提炼
               </Button>
               <Button
                 variant="outline"

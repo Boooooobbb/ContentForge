@@ -12,9 +12,18 @@ from app.core.config import settings
 from app.core.llm import get_llm_client
 from app.core.models import Material, Template, TopicBriefing, TopicMaterialLink, utcnow
 from app.core.responses import TemplateCategory, TemplateStatus
+from app.core.seed import seed_deconstruct_preset_templates
+from app.modules.templates.deconstructor import (
+    analyze_pasted_markdown,
+    classify_article_genre,
+    fetch_article_for_deconstruct,
+    get_deconstruct_playbook,
+)
 from app.modules.templates.schemas import (
     TemplateCreate,
+    TemplateDeconstructRequest,
     TemplateExtractRequest,
+    TemplateFetchUrlRequest,
     TemplateStatusUpdate,
     TemplateUpdate,
 )
@@ -181,18 +190,24 @@ def delete_template(db: Session, template_id: int) -> dict[str, Any]:
     return {"deleted": True, "id": template_id}
 
 
-async def extract_template_skeleton(payload: TemplateExtractRequest) -> dict[str, Any]:
-    """Call LLM to reverse-extract a de-contextualized skeleton + default IP constraints."""
-    if not payload.sample_articles or len(payload.sample_articles) > 3:
-        raise HTTPException(status_code=400, detail="请提供 1 至 3 篇非空标杆爆文正文")
+def _parse_suggested_words(raw_val: Any, default: int = 120) -> int:
+    if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+        parsed = int(raw_val)
+    elif isinstance(raw_val, str):
+        digits = "".join(ch for ch in raw_val if ch.isdigit())
+        parsed = int(digits) if digits else default
+    else:
+        parsed = default
+    return max(20, min(800, parsed))
 
-    llm_client = get_llm_client()
-    extracted = await llm_client.extract_template(
-        category=payload.category.value,
-        sample_articles=payload.sample_articles,
-        highlight_note=payload.highlight_note,
-    )
 
+def _normalize_template_skeleton_fields(
+    extracted: dict[str, Any],
+    category_value: str,
+    *,
+    default_rationale: str,
+    source_article_id: int | None = None,
+) -> dict[str, Any]:
     raw_hook = extracted.get("opening_hook")
     if not isinstance(raw_hook, dict):
         raw_hook = {}
@@ -202,7 +217,7 @@ async def extract_template_skeleton(payload: TemplateExtractRequest) -> dict[str
             raw_hook.get("writing_instruction")
             or "前 3 句点明行业现象与读者直觉的反差，快速抛出本文的核心判断，不铺陈过长背景。"
         ),
-        "suggested_words": int(raw_hook.get("suggested_words") or 120),
+        "suggested_words": _parse_suggested_words(raw_hook.get("suggested_words"), 120),
     }
 
     raw_slots = extracted.get("argument_slots") or []
@@ -220,13 +235,20 @@ async def extract_template_skeleton(payload: TemplateExtractRequest) -> dict[str
     suggested_name = str(
         extracted.get("suggested_name")
         or extracted.get("name")
-        or CATEGORY_DEFAULT_NAMES.get(payload.category.value, "AI 提炼新模板")
+        or CATEGORY_DEFAULT_NAMES.get(category_value, "AI 提炼新模板")
     ).strip()
+
+    raw_formulas = [
+        str(f).strip() for f in (extracted.get("title_formulas") or []) if str(f).strip()
+    ]
+    raw_forbidden = [
+        str(w).strip() for w in (extracted.get("forbidden_words") or []) if str(w).strip()
+    ]
 
     return {
         "suggested_name": suggested_name,
-        "category": payload.category.value,
-        "title_formulas": list(extracted.get("title_formulas") or []),
+        "category": category_value,
+        "title_formulas": raw_formulas,
         "opening_hook": opening_hook,
         "argument_slots": argument_slots,
         "case_citation_rules": str(
@@ -239,16 +261,216 @@ async def extract_template_skeleton(payload: TemplateExtractRequest) -> dict[str
         ),
         # 骨皮分离：默认绑定本 IP 的风格约束，交由人工校准
         "tone_style": str(extracted.get("tone_style") or DEFAULT_IP_TONE_STYLE),
-        "forbidden_words": list(extracted.get("forbidden_words") or DEFAULT_IP_FORBIDDEN_WORDS),
+        "forbidden_words": raw_forbidden or list(DEFAULT_IP_FORBIDDEN_WORDS),
         "case_preferences": str(
             extracted.get("case_preferences") or DEFAULT_IP_CASE_PREFERENCES
         ),
-        "extraction_rationale": str(
-            extracted.get("extraction_rationale")
-            or f"基于输入的 {len(payload.sample_articles)} 篇标杆样本求同去内容化抽取出公共骨架，"
+        "extraction_rationale": str(extracted.get("extraction_rationale") or default_rationale),
+        "source_article_id": source_article_id,
+    }
+
+
+async def extract_template_skeleton(payload: TemplateExtractRequest) -> dict[str, Any]:
+    """Call LLM to reverse-extract a de-contextualized skeleton + default IP constraints."""
+    if not payload.sample_articles or len(payload.sample_articles) > 3:
+        raise HTTPException(status_code=400, detail="请提供 1 至 3 篇非空标杆爆文正文")
+
+    llm_client = get_llm_client()
+    extracted = await llm_client.extract_template(
+        category=payload.category.value,
+        sample_articles=payload.sample_articles,
+        highlight_note=payload.highlight_note,
+    )
+
+    return _normalize_template_skeleton_fields(
+        extracted,
+        payload.category.value,
+        default_rationale=(
+            f"基于输入的 {len(payload.sample_articles)} 篇标杆样本求同去内容化抽取出公共骨架，"
             "已剥离原案例中的具体产品与人物细节，请在校准步骤绑定本 IP 语气与禁用词。"
         ),
-        "source_article_id": payload.source_article_id,
+        source_article_id=payload.source_article_id,
+    )
+
+
+def _compact_article_telemetry(
+    article_info: dict[str, Any], *, fallback_url: str = "", fallback_title: str = ""
+) -> dict[str, Any]:
+    return {
+        "url": str(article_info.get("url") or fallback_url),
+        "title": str(article_info.get("title") or fallback_title or "未命名样文"),
+        "author": str(article_info.get("author") or ""),
+        "publish_date": article_info.get("publish_date"),
+        "word_count": int(article_info.get("word_count") or 0),
+        "paragraph_count": int(article_info.get("paragraph_count") or 0),
+        "heading_count": int(article_info.get("heading_count") or 0),
+        "image_count": int(article_info.get("image_count") or 0),
+        "code_block_count": int(article_info.get("code_block_count") or 0),
+        "headings": [
+            {"level": int(h.get("level") or 2), "text": str(h.get("text") or "")}
+            for h in (article_info.get("headings") or [])[:16]
+            if isinstance(h, dict) and str(h.get("text") or "").strip()
+        ],
+        "opening": str(article_info.get("opening") or ""),
+        "ending": str(article_info.get("ending") or ""),
+    }
+
+
+async def fetch_article_url_for_template(payload: TemplateFetchUrlRequest) -> dict[str, Any]:
+    """Fetch a public article URL (WeChat or web) and classify its structural telemetry."""
+    fetched = await fetch_article_for_deconstruct(payload.url)
+    if not fetched.get("success"):
+        return {
+            "success": False,
+            "blocked": bool(fetched.get("blocked")),
+            "needs_manual_paste": True,
+            "url": str(fetched.get("url") or payload.url),
+            "error": str(
+                fetched.get("error") or "无法自动抓取该文章链接，请复制正文后粘贴拆解。"
+            ),
+            "article_info": None,
+            "genre_guess": None,
+        }
+
+    genre_guess = classify_article_genre(fetched)
+    return {
+        "success": True,
+        "blocked": False,
+        "needs_manual_paste": False,
+        "url": str(fetched.get("url") or payload.url),
+        "error": None,
+        "article_info": _compact_article_telemetry(fetched, fallback_url=payload.url),
+        "genre_guess": genre_guess,
+    }
+
+
+async def deconstruct_article_to_template(payload: TemplateDeconstructRequest) -> dict[str, Any]:
+    """Deconstruct a WeChat/web article URL or pasted text into a 4-genre reusable template."""
+    if payload.manual_content:
+        source_mode = "prefill_article" if payload.source_article_id else "manual_paste"
+        article_info = analyze_pasted_markdown(
+            payload.manual_content,
+            title=payload.manual_title,
+            url=payload.url,
+        )
+    else:
+        source_mode = "url_fetch"
+        article_info = await fetch_article_for_deconstruct(payload.url)
+        if not article_info.get("success"):
+            return {
+                "needs_manual_paste": True,
+                "blocked": bool(article_info.get("blocked")),
+                "fetch_error": str(
+                    article_info.get("error")
+                    or "该链接无法自动抓全正文，请复制文章全文后粘贴到下方继续拆解。"
+                ),
+                "source_mode": source_mode,
+                "article_info": _compact_article_telemetry(
+                    {}, fallback_url=payload.url, fallback_title=payload.manual_title
+                ),
+            }
+
+    genre_guess = classify_article_genre(article_info)
+    resolved_cat = (
+        payload.category_override.value
+        if payload.category_override is not None
+        else str(genre_guess.get("category") or TemplateCategory.DEEP_DIVE.value)
+    )
+    playbook = get_deconstruct_playbook(resolved_cat)
+    llm_client = get_llm_client()
+    extracted = await llm_client.deconstruct_article(
+        article_info=article_info,
+        genre_guess=genre_guess,
+        playbook=playbook,
+        category_override=payload.category_override.value if payload.category_override else None,
+        highlight_note=payload.highlight_note,
+    )
+
+    final_cat = str(extracted.get("category") or resolved_cat)
+    if final_cat not in CATEGORY_DEFAULT_NAMES:
+        final_cat = resolved_cat
+    final_playbook = get_deconstruct_playbook(final_cat)
+
+    skeleton = _normalize_template_skeleton_fields(
+        extracted,
+        final_cat,
+        default_rationale=(
+            f"已基于输入文章的章节结构和段落节奏完成去内容化拆解，判定体裁为「{final_cat}」。"
+        ),
+        source_article_id=payload.source_article_id,
+    )
+
+    raw_map = extracted.get("structure_map") or []
+    structure_map: list[dict[str, str]] = []
+    for entry in raw_map:
+        if isinstance(entry, dict):
+            orig = str(entry.get("original_section") or "").strip()
+            role = str(entry.get("abstract_role") or "").strip()
+            if orig or role:
+                structure_map.append(
+                    {
+                        "original_section": orig or "正文章节",
+                        "abstract_role": role or "核心论证模块",
+                    }
+                )
+
+    raw_pacing = extracted.get("pacing_notes")
+    if not isinstance(raw_pacing, dict):
+        raw_pacing = {}
+    pacing_defaults = dict(final_playbook.get("pacing_guide") or {})
+    pacing_notes = {
+        "opening_strategy": str(
+            raw_pacing.get("opening_strategy")
+            or pacing_defaults.get("opening_strategy")
+            or "结论或反差事实先行，快速建立阅读钩子"
+        ),
+        "paragraph_rhythm": str(
+            raw_pacing.get("paragraph_rhythm")
+            or pacing_defaults.get("paragraph_rhythm")
+            or "短段推进，单段尽量不超过 3-4 行"
+        ),
+        "heading_style": str(
+            raw_pacing.get("heading_style")
+            or pacing_defaults.get("heading_style")
+            or "用可扫读的结论型小标题切分节奏"
+        ),
+        "ending_strategy": str(
+            raw_pacing.get("ending_strategy")
+            or pacing_defaults.get("ending_strategy")
+            or skeleton["ending_action"]
+        ),
+    }
+
+    reasons = [
+        str(item).strip()
+        for item in (extracted.get("category_reasons") or genre_guess.get("reasons") or [])
+        if str(item).strip()
+    ]
+
+    return {
+        "needs_manual_paste": False,
+        "blocked": False,
+        "fetch_error": None,
+        "source_mode": source_mode,
+        "article_info": _compact_article_telemetry(
+            article_info, fallback_url=payload.url, fallback_title=payload.manual_title
+        ),
+        "genre_confidence": float(genre_guess.get("confidence") or 0.72),
+        "category_reasons": reasons[:3],
+        "structure_map": structure_map,
+        "pacing_notes": pacing_notes,
+        **skeleton,
+    }
+
+
+def seed_preset_templates(db: Session) -> dict[str, Any]:
+    """Idempotently import the 4 built-in article-deconstruct genre preset templates."""
+    result = seed_deconstruct_preset_templates(db, respect_migration_flag=False)
+    return {
+        "inserted_count": int(result["inserted_count"]),
+        "skipped_count": int(result["skipped_count"]),
+        "inserted": [serialize_template(t) for t in result["inserted"]],
+        "templates": list_templates(db),
     }
 
 

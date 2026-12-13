@@ -100,12 +100,17 @@ def ensure_initialized() -> None:
             return
         init_db()
         if settings.AUTO_SEED:
-            from app.core.seed import ensure_builtin_sources, seed_database
+            from app.core.seed import (
+                ensure_builtin_preset_templates,
+                ensure_builtin_sources,
+                seed_database,
+            )
 
             db = SessionLocal()
             try:
                 seed_database(db)
                 ensure_builtin_sources(db)
+                ensure_builtin_preset_templates(db)
             except IntegrityError:
                 db.rollback()
             finally:

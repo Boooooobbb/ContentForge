@@ -5,27 +5,26 @@ import {
   CheckCircle2,
   FileText,
   FlaskConical,
+  Link2,
   ListChecks,
   Play,
-  Plus,
   RotateCcw,
   Save,
   Sparkles,
-  Trash2,
 } from 'lucide-react';
 import { Badge, Button, Modal, NoticeBanner } from '@/shared/components/ui';
 import type {
   Article,
   Template,
   TemplateCategory,
-  TemplateExtractResult,
+  TemplateDeconstructResult,
   TemplatePayload,
   TopicBriefing,
   TrialPreviewResult,
 } from '@/shared/types';
 import {
   createTemplate,
-  extractTemplateFromSamples,
+  deconstructTemplateFromUrl,
   runTemplateTrialPreview,
   updateTemplateStatus,
 } from './api';
@@ -51,11 +50,19 @@ interface ExtractTemplateModalProps {
 }
 
 const STEP_LABELS: Array<{ step: WizardStep; title: string; subtitle: string }> = [
-  { step: 1, title: '投喂标杆爆文', subtitle: '1–3 篇同类型样文' },
-  { step: 2, title: 'AI 反向拆解', subtitle: '去内容化抽骨架' },
+  { step: 1, title: '输入文章', subtitle: '链接抓全或高赞回流' },
+  { step: 2, title: 'AI 结构拆解', subtitle: '4 大体裁映射骨架' },
   { step: 3, title: '人工校准', subtitle: '骨皮分离 · 绑本 IP' },
   { step: 4, title: '试写验证上线', subtitle: '确认不跑偏后启用' },
 ];
+
+const PACING_LABELS: Array<{ key: keyof TemplateDeconstructResult['pacing_notes']; label: string }> =
+  [
+    { key: 'opening_strategy', label: '开头策略' },
+    { key: 'paragraph_rhythm', label: '段落节奏' },
+    { key: 'heading_style', label: '小标题风格' },
+    { key: 'ending_strategy', label: '收尾策略' },
+  ];
 
 export function ExtractTemplateModal({
   open,
@@ -67,12 +74,16 @@ export function ExtractTemplateModal({
 }: ExtractTemplateModalProps) {
   const [step, setStep] = useState<WizardStep>(1);
 
-  const [category, setCategory] = useState<TemplateCategory>('deep_dive');
-  const [samples, setSamples] = useState<string[]>(['']);
+  const [articleUrl, setArticleUrl] = useState('');
+  const [categoryOverride, setCategoryOverride] = useState<TemplateCategory | ''>('');
   const [highlightNote, setHighlightNote] = useState('');
+  const [showManualFallback, setShowManualFallback] = useState(false);
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualContent, setManualContent] = useState('');
+  const [fetchWarning, setFetchWarning] = useState<string | null>(null);
 
   const [extracting, setExtracting] = useState(false);
-  const [extractResult, setExtractResult] = useState<TemplateExtractResult | null>(null);
+  const [extractResult, setExtractResult] = useState<TemplateDeconstructResult | null>(null);
 
   const [calibratedForm, setCalibratedForm] = useState<TemplatePayload>(() =>
     createEmptyTemplatePayload('deep_dive'),
@@ -91,21 +102,19 @@ export function ExtractTemplateModal({
     if (!open) return;
     setStep(1);
     setErrorMsg(null);
+    setFetchWarning(null);
     setExtractResult(null);
     setSavedTemplate(null);
     setTrialPreview(null);
     setTrialTopicId('');
+    setShowManualFallback(false);
 
     if (prefillArticle) {
       const preCategory: TemplateCategory = prefillArticle.template_category ?? 'deep_dive';
-      setCategory(preCategory);
-      const articleFullText = [
-        prefillArticle.title ? `# ${prefillArticle.title}` : '',
-        prefillArticle.content_markdown,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-      setSamples([articleFullText]);
+      setArticleUrl('');
+      setCategoryOverride(preCategory);
+      setManualTitle(prefillArticle.title || '');
+      setManualContent(prefillArticle.content_markdown || '');
       setHighlightNote(
         (prefillArticle.review_note
           ? `来自已发高赞稿件复盘：${prefillArticle.review_note}`
@@ -114,8 +123,10 @@ export function ExtractTemplateModal({
       );
       setCalibratedForm(createEmptyTemplatePayload(preCategory));
     } else {
-      setCategory('deep_dive');
-      setSamples(['']);
+      setArticleUrl('');
+      setCategoryOverride('');
+      setManualTitle('');
+      setManualContent('');
       setHighlightNote('');
       setCalibratedForm(createEmptyTemplatePayload('deep_dive'));
     }
@@ -127,41 +138,76 @@ export function ExtractTemplateModal({
     }
   }, [open, trialTopicId, topics]);
 
-  const updateSample = (index: number, value: string) => {
-    setSamples((prev) => prev.map((item, idx) => (idx === index ? value : item)));
-  };
-
-  const addSample = () => {
-    if (samples.length >= 3) return;
-    setSamples((prev) => [...prev, '']);
-  };
-
-  const removeSample = (index: number) => {
-    if (samples.length <= 1) return;
-    setSamples((prev) => prev.filter((_, idx) => idx !== index));
-  };
-
-  const handleRunExtract = async () => {
+  const handleRunDeconstruct = async () => {
     setErrorMsg(null);
-    const cleanedSamples = samples.map((s) => s.trim()).filter((s) => s.length > 0);
-    if (cleanedSamples.length === 0) {
-      setErrorMsg('请至少粘贴 1 篇同类型标杆爆文正文（推荐 2–3 篇合并投喂，求同存异）');
+    setFetchWarning(null);
+
+    if (prefillArticle) {
+      const prefillBody = manualContent.trim() || prefillArticle.content_markdown.trim();
+      if (!prefillBody) {
+        setErrorMsg('预填稿件正文为空，无法拆解模板');
+        return;
+      }
+      setExtracting(true);
+      try {
+        const res = await deconstructTemplateFromUrl({
+          manual_title: (manualTitle.trim() || prefillArticle.title).slice(0, 300),
+          manual_content: prefillBody,
+          category_override: categoryOverride || null,
+          highlight_note: highlightNote.trim().slice(0, 500) || undefined,
+          source_article_id: prefillArticle.id,
+        });
+        setExtractResult(res.data);
+        setCalibratedForm(extractResultToPayload(res.data, prefillArticle.id));
+        setStep(2);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'AI 结构拆解失败，请重试');
+      } finally {
+        setExtracting(false);
+      }
+      return;
+    }
+
+    const cleanedUrl = articleUrl.trim();
+    const cleanedManual = manualContent.trim();
+
+    if (!showManualFallback) {
+      if (!cleanedUrl) {
+        setErrorMsg('请先粘贴公众号或文章链接');
+        return;
+      }
+    } else if (!cleanedManual && !cleanedUrl) {
+      setErrorMsg('请粘贴文章全文，或填写有效的公众号链接');
+      return;
+    } else if (showManualFallback && !cleanedManual) {
+      setErrorMsg('由于该链接受访问验证或抓取限制，请复制文章全文粘贴到下方文本框中继续拆解');
       return;
     }
 
     setExtracting(true);
     try {
-      const res = await extractTemplateFromSamples({
-        category,
-        sample_articles: cleanedSamples,
+      const res = await deconstructTemplateFromUrl({
+        url: cleanedUrl || undefined,
+        manual_title: showManualFallback ? manualTitle.trim().slice(0, 300) || undefined : undefined,
+        manual_content: showManualFallback ? cleanedManual || undefined : undefined,
+        category_override: categoryOverride || null,
         highlight_note: highlightNote.trim().slice(0, 500) || undefined,
-        source_article_id: prefillArticle?.id ?? null,
       });
+
+      if (res.data.needs_manual_paste) {
+        setShowManualFallback(true);
+        setFetchWarning(
+          res.data.fetch_error ||
+            '该公众号链接触发了反爬或访问验证，无法自动绕过。请直接在浏览器打开文章后复制全文粘贴到下方，即可完成同样精度的一键拆解。',
+        );
+        return;
+      }
+
       setExtractResult(res.data);
-      setCalibratedForm(extractResultToPayload(res.data, prefillArticle?.id ?? null));
+      setCalibratedForm(extractResultToPayload(res.data, res.data.source_article_id ?? null));
       setStep(2);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'AI 反向拆解失败，请重试');
+      setErrorMsg(err instanceof Error ? err.message : 'AI 结构拆解失败，请重试');
     } finally {
       setExtracting(false);
     }
@@ -240,9 +286,9 @@ export function ExtractTemplateModal({
             variant="primary"
             icon={<Sparkles className="h-4 w-4" />}
             loading={extracting}
-            onClick={() => void handleRunExtract()}
+            onClick={() => void handleRunDeconstruct()}
           >
-            开始 AI 反向拆解
+            {showManualFallback ? '基于粘贴正文继续拆解' : '开始结构拆解'}
           </Button>
         </>
       );
@@ -257,13 +303,13 @@ export function ExtractTemplateModal({
             onClick={() => setStep(1)}
             disabled={extracting}
           >
-            返回修改样文
+            返回修改输入
           </Button>
           <Button
             variant="secondary"
             icon={<RotateCcw className="h-4 w-4" />}
             loading={extracting}
-            onClick={() => void handleRunExtract()}
+            onClick={() => void handleRunDeconstruct()}
           >
             重新拆解
           </Button>
@@ -288,7 +334,7 @@ export function ExtractTemplateModal({
             onClick={() => setStep(2)}
             disabled={savingDraft}
           >
-            返回查看拆解依据
+            返回查看拆解结果
           </Button>
           <Button
             variant="primary"
@@ -325,8 +371,8 @@ export function ExtractTemplateModal({
       open={open}
       onClose={onClose}
       size="2xl"
-      title="从爆款图文提炼模板"
-      description="把头部博主爆文或自身高赞好文“去内容化”抽离为可复用结构骨架，完成骨皮分离与试写验证后沉淀进模板库。"
+      title="公众号爆文结构拆解与提炼"
+      description="粘贴公号文章链接自动抓全结构并匹配 4 大体裁范式，完全剥离原文专有名词后绑定本 IP 风格入库。"
       footer={renderFooter()}
     >
       <div className="space-y-5">
@@ -378,138 +424,208 @@ export function ExtractTemplateModal({
           </NoticeBanner>
         ) : null}
 
-        {/* STEP 1: 输入标杆爆文 */}
+        {fetchWarning ? (
+          <NoticeBanner variant="warning" title="需要手动复制正文以完成拆解">
+            {fetchWarning}
+          </NoticeBanner>
+        ) : null}
+
+        {/* STEP 1: 主链路默认仅链接输入；受限时才自动展开正文补救 */}
         {step === 1 ? (
-          <div className="space-y-5">
+          <div className="space-y-4">
             {prefillArticle ? (
-              <NoticeBanner variant="info" title="已承接自「稿件与复盘」的高赞爆文回流">
-                已自动预填已发稿件《
-                <span className="font-medium text-[#27251e]">{prefillArticle.title}</span>
-                》作为样文 #1。你还可以补充 1–2 篇同结构高赞文合并投喂，让 AI 求同存异抽取更稳健的结构骨架。
-              </NoticeBanner>
+              <div className="space-y-2 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[12px] font-medium text-[#016a71]">
+                    已承接「稿件与复盘」高赞文章回流
+                  </span>
+                  <Badge variant="slate">{prefillArticle.content_markdown.length} 字</Badge>
+                </div>
+                <h4 className="text-[15px] font-medium text-[#27251e]">
+                  《{prefillArticle.title}》
+                </h4>
+                <p className="line-clamp-2 text-[12px] leading-[1.55] text-[#72706b]">
+                  {prefillArticle.content_markdown.slice(0, 180)}
+                </p>
+              </div>
             ) : (
-              <NoticeBanner variant="info" title="提炼建议：多篇求同、去内容化">
-                推荐粘贴 2–3 篇同类型标杆爆文。AI 将自动剥离原文中的具体事件、人名与产品，只保留可复用的标题公式、开头钩子与段落推进逻辑。
-              </NoticeBanner>
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium text-[#27251e]">
+                  <Link2 className="h-4 w-4 text-[#72706b]" />
+                  粘贴公众号 / 文章链接
+                </label>
+                <input
+                  type="url"
+                  value={articleUrl}
+                  onChange={(e) => {
+                    setArticleUrl(e.target.value);
+                    if (!manualContent.trim()) {
+                      setShowManualFallback(false);
+                      setFetchWarning(null);
+                    }
+                  }}
+                  placeholder="https://mp.weixin.qq.com/s/..."
+                  className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3.5 py-2.5 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
+                />
+                <p className="mt-1.5 text-[12px] text-[#92918b]">
+                  系统会自动抓取标题、小标题层级、段落与图片结构，判定所属体裁并抽取“零品牌专有名词”的抽象模板；若目标链接触发微信验证，会自动展开正文粘贴兜底框。
+                </p>
+              </div>
             )}
 
-            {/* 选择目标分类 */}
-            <div className="space-y-2">
-              <label className="block text-[12px] font-medium text-[#27251e]">
-                第一步：选定目标骨架分类
-              </label>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {CATEGORY_OPTIONS.map((opt) => {
-                  const selected = category === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setCategory(opt.value)}
-                      className={`rounded-[12px] border p-3 text-left transition-colors ${
-                        selected
-                          ? 'border-[#016a71] bg-[#f4f1ea]'
-                          : 'border-[#e5e3de] bg-[#fdfbfa] hover:border-[#d1d1cd]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[14px] font-medium text-[#27251e]">
-                          {opt.numberedLabel}
-                        </span>
-                        {selected ? <Badge variant="teal">已选</Badge> : null}
-                      </div>
-                      <p className="mt-0.5 text-[12px] text-[#72706b]">{opt.description}</p>
-                    </button>
-                  );
-                })}
+            {showManualFallback && !prefillArticle ? (
+              <div className="space-y-3 rounded-[16px] border border-[#d1d1cd] bg-[#f4f1ea] p-4">
+                <div>
+                  <label className="mb-1 block text-[12px] font-medium text-[#27251e]">
+                    文章标题（可选，用于识别标题公式）
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={300}
+                    value={manualTitle}
+                    onChange={(e) => setManualTitle(e.target.value)}
+                    placeholder="粘贴原文标题；不填则自动从正文首行提取"
+                    className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[13px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[12px] font-medium text-[#27251e]">
+                    复制原文正文粘贴到此处（支持 Markdown 或纯文本）
+                  </label>
+                  <textarea
+                    rows={8}
+                    value={manualContent}
+                    onChange={(e) => setManualContent(e.target.value)}
+                    placeholder="请在浏览器中打开该公众号文章，全选复制正文并粘贴到这里…"
+                    className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] p-3 text-[13px] leading-[1.6] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
+                  />
+                </div>
               </div>
-            </div>
+            ) : null}
 
-            {/* 粘贴 1–3 篇同类型标杆爆文 */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <label className="text-[12px] font-medium text-[#27251e]">
-                  第二步：粘贴 1–3 篇同类型标杆爆文正文（已添加 {samples.length} / 3 篇）
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
+                  体裁识别方式（可选覆盖）
                 </label>
-                {samples.length < 3 ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    icon={<Plus className="h-3.5 w-3.5" />}
-                    onClick={addSample}
-                  >
-                    添加第 {samples.length + 1} 篇样文
-                  </Button>
-                ) : null}
+                <select
+                  value={categoryOverride}
+                  onChange={(e) => setCategoryOverride(e.target.value as TemplateCategory | '')}
+                  className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[13px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
+                >
+                  <option value="">AI 自动识别（4 大体裁智能判定）</option>
+                  {CATEGORY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      指定：{opt.numberedLabel}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <div className="space-y-3">
-                {samples.map((text, idx) => (
-                  <div
-                    key={idx}
-                    className="space-y-2 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="slate">样文 #{idx + 1}</Badge>
-                        <span className="text-[12px] text-[#92918b]">{text.trim().length} 字</span>
-                      </div>
-                      {samples.length > 1 ? (
-                        <button
-                          type="button"
-                          onClick={() => removeSample(idx)}
-                          className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] text-[#72706b] hover:bg-[#f7f0eb] hover:text-[#9a3412]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          移除
-                        </button>
-                      ) : null}
-                    </div>
-                    <textarea
-                      rows={idx === 0 ? 7 : 5}
-                      value={text}
-                      onChange={(e) => updateSample(idx, e.target.value)}
-                      placeholder={`直接粘贴第 ${idx + 1} 篇标杆爆文的标题与完整正文...`}
-                      className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-3 py-2 text-[14px] leading-[1.55] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
-                    />
-                  </div>
-                ))}
+              <div>
+                <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
+                  亮点备注（可选）
+                </label>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={highlightNote}
+                  onChange={(e) => setHighlightNote(e.target.value)}
+                  placeholder="如：保留前 3 句反常识抓手与对比清单节奏"
+                  className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[13px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
+                />
               </div>
-            </div>
-
-            {/* 可选亮点备注 */}
-            <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
-                第三步：一句话“亮点备注”（可选）
-              </label>
-              <input
-                type="text"
-                maxLength={500}
-                value={highlightNote}
-                onChange={(e) => setHighlightNote(e.target.value)}
-                placeholder="例如：这篇前 3 句反常识抓手特别强、中段用了“表象 vs 实质”对比清单，希望重点保留"
-                className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
-              />
             </div>
           </div>
         ) : null}
 
-        {/* STEP 2: AI 反向拆解结果展示 */}
+        {/* STEP 2: 6 段式结构拆解结果展示 */}
         {step === 2 && extractResult ? (
           <div className="space-y-4">
-            <div className="rounded-[16px] border border-[#016a71]/40 bg-[#f4f1ea] p-4">
-              <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                <Sparkles className="h-4 w-4 text-[#72706b]" />
-                <h4 className="text-[14px] font-medium text-[#27251e]">
-                  AI 拆解依据（便于人工核对）
-                </h4>
-                <Badge variant="teal">{getNumberedCategoryLabel(extractResult.category)}</Badge>
+            {/* 1. 文章信息摘要 & 2. 体裁判定与依据 */}
+            <div className="rounded-[16px] border border-[#e5e3de] bg-[#f4f1ea] p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="teal">{getNumberedCategoryLabel(extractResult.category)}</Badge>
+                  {typeof extractResult.genre_confidence === 'number' ? (
+                    <span className="text-[12px] text-[#72706b]">
+                      识别置信度 {Math.round(extractResult.genre_confidence * 100)}%
+                    </span>
+                  ) : null}
+                </div>
+                <span className="text-[12px] text-[#72706b]">
+                  {extractResult.article_info.word_count} 字 ·{' '}
+                  {extractResult.article_info.paragraph_count} 段 ·{' '}
+                  {extractResult.article_info.heading_count} 节 ·{' '}
+                  {extractResult.article_info.image_count} 图
+                </span>
               </div>
-              <p className="text-[14px] leading-[1.55] text-[#27251e]">
+
+              <div className="text-[14px] font-medium text-[#27251e]">
+                《{extractResult.article_info.title}》
+                {extractResult.article_info.author ? (
+                  <span className="ml-2 text-[12px] font-normal text-[#72706b]">
+                    · {extractResult.article_info.author}
+                  </span>
+                ) : null}
+              </div>
+
+              {extractResult.category_reasons.length > 0 ? (
+                <ul className="space-y-1 text-[12px] text-[#72706b]">
+                  {extractResult.category_reasons.map((reason, idx) => (
+                    <li key={idx}>• {reason}</li>
+                  ))}
+                </ul>
+              ) : null}
+
+              <p className="border-t border-[#d1d1cd]/60 pt-2 text-[12px] leading-[1.55] text-[#27251e]">
                 {extractResult.extraction_rationale}
               </p>
             </div>
 
+            {/* 3. 原文章节 -> 抽象结构位 映射表 */}
+            {extractResult.structure_map.length > 0 ? (
+              <div className="overflow-hidden rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa]">
+                <div className="border-b border-[#e5e3de] bg-[#faf8f5] px-4 py-2.5 text-[12px] font-medium text-[#27251e]">
+                  原文章节 → 抽象结构位映射（已去专有名词）
+                </div>
+                <table className="w-full text-left text-[12px]">
+                  <thead>
+                    <tr className="border-b border-[#e5e3de] text-[#92918b]">
+                      <th className="w-[42%] px-4 py-2 font-medium">原文段落 / 小标题</th>
+                      <th className="px-4 py-2 font-medium">可复用抽象结构角色</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e5e3de] text-[#27251e]">
+                    {extractResult.structure_map.map((row, idx) => (
+                      <tr key={idx}>
+                        <td className="px-4 py-2.5 align-top text-[#72706b]">
+                          {row.original_section}
+                        </td>
+                        <td className="px-4 py-2.5 align-top">{row.abstract_role}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+
+            {/* 4. 排版与节奏参考 */}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {PACING_LABELS.map(({ key, label }) => (
+                <div
+                  key={key}
+                  className="rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] px-3.5 py-2.5"
+                >
+                  <div className="text-[11px] font-medium text-[#92918b]">{label}</div>
+                  <p className="mt-1 text-[12px] leading-[1.5] text-[#27251e]">
+                    {extractResult.pacing_notes[key]}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* 5. 抽离出的模板骨架预览 */}
             <div className="space-y-4 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] p-5 shadow-subtle">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] pb-3">
                 <div>
@@ -518,18 +634,18 @@ export function ExtractTemplateModal({
                     {extractResult.suggested_name}
                   </h4>
                 </div>
-                <Badge variant="slate">已完成去内容化抽离</Badge>
+                <Badge variant="slate">零品牌专有名词骨架</Badge>
               </div>
 
               <div>
                 <p className="mb-1.5 text-[12px] font-medium text-[#27251e]">
                   标题公式（{extractResult.title_formulas.length} 条）
                 </p>
-                <ul className="space-y-1.5 text-[13px] text-[#27251e]">
+                <ul className="space-y-1.5">
                   {extractResult.title_formulas.map((formula, idx) => (
                     <li
                       key={idx}
-                      className="rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] px-3 py-2 text-[12px]"
+                      className="rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] px-3 py-2 text-[12px] text-[#27251e]"
                     >
                       {idx + 1}. {formula}
                     </li>
@@ -552,7 +668,7 @@ export function ExtractTemplateModal({
 
               <div className="space-y-2">
                 <p className="text-[12px] font-medium text-[#27251e]">
-                  抽离出的正文论点位（{extractResult.argument_slots.length} 段推进逻辑）
+                  正文核心论点槽位（{extractResult.argument_slots.length} 段推进逻辑）
                 </p>
                 <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                   {extractResult.argument_slots.map((slot, idx) => (

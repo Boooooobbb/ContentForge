@@ -12,7 +12,9 @@ from app.core.responses import ok
 from app.modules.templates import service
 from app.modules.templates.schemas import (
     TemplateCreate,
+    TemplateDeconstructRequest,
     TemplateExtractRequest,
+    TemplateFetchUrlRequest,
     TemplateStatusUpdate,
     TemplateUpdate,
     TrialPreviewRequest,
@@ -45,6 +47,24 @@ def create_template(
 async def extract_template(payload: TemplateExtractRequest) -> dict[str, Any]:
     """AI reverse-extract structural skeleton from 1-3 benchmark articles."""
     return ok(await service.extract_template_skeleton(payload))
+
+
+@router.post("/fetch-url")
+async def fetch_article_url(payload: TemplateFetchUrlRequest) -> dict[str, Any]:
+    """Fetch and inspect a WeChat/public article URL structure without bypassing gates."""
+    return ok(await service.fetch_article_url_for_template(payload))
+
+
+@router.post("/deconstruct-url")
+async def deconstruct_article_url(payload: TemplateDeconstructRequest) -> dict[str, Any]:
+    """Deconstruct a WeChat/public article URL or pasted text into a 4-genre template."""
+    return ok(await service.deconstruct_article_to_template(payload))
+
+
+@router.post("/seed-presets")
+def seed_preset_templates(db: DbSession) -> dict[str, Any]:
+    """Idempotently import the 4 built-in article-deconstruct genre presets."""
+    return ok(service.seed_preset_templates(db))
 
 
 @router.get("/{template_id}")
