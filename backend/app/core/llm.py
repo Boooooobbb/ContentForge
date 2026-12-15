@@ -21,6 +21,7 @@ from app.core.draft_quality import (
     evaluate_draft_quality,
     strip_invalid_citations,
 )
+from app.core.model_settings import custom_provider, model_http_client
 from app.core.prompts import (
     VARIANT_BLUEPRINTS,
     build_deconstruct_article_prompt,
@@ -452,24 +453,28 @@ def _translate_llm_error(
         if status == 401:
             return HTTPException(
                 status_code=502,
-                detail="模型 API 鉴权失败（HTTP 401），请检查 Vercel/本地环境变量中的 LLM_API_KEY 是否正确且无多余空格。",
+                detail="模型 API 鉴权失败（HTTP 401），请检查写作 API Key 是否正确。",
             )
         if status == 402:
             return HTTPException(
                 status_code=502,
-                detail="模型账户余额不足（HTTP 402），请先在 DeepSeek 控制台充值后重试。",
+                detail="模型账户余额不足（HTTP 402），请检查服务商账户余额。",
             )
         if status == 404:
             return HTTPException(
                 status_code=502,
-                detail=f"模型接口或模型名不存在（HTTP 404），请核对 LLM_BASE_URL（{base_url}）与 LLM_MODEL（{model}）。",
+                detail=f"模型接口或模型名不存在（HTTP 404），请核对写作 API 地址（{base_url}）与模型名（{model}）。",
             )
         if status == 429:
             return HTTPException(
                 status_code=502,
                 detail="模型请求触发频率或并发限制（HTTP 429），请稍等片刻后重试。",
             )
-        upstream_msg = _extract_upstream_error_detail(exc.response)
+        upstream_msg = (
+            "请检查写作 API 设置。"
+            if custom_provider("writing")
+            else _extract_upstream_error_detail(exc.response)
+        )
         return HTTPException(
             status_code=502,
             detail=f"模型接口返回异常（HTTP {status}）：{upstream_msg}",
@@ -478,7 +483,7 @@ def _translate_llm_error(
     if isinstance(exc, httpx.RequestError):
         return HTTPException(
             status_code=502,
-            detail=f"无法连接到模型接口（{base_url}），请检查网络或 LLM_BASE_URL 配置。",
+            detail=f"无法连接到模型接口（{base_url}），请检查网络或写作 API 地址。",
         )
 
     if isinstance(exc, (json.JSONDecodeError, ValueError, TypeError, KeyError, IndexError)):
@@ -554,7 +559,7 @@ class OpenAICompatibleLLMClient(LLMClient):
         if not self.api_key:
             raise HTTPException(
                 status_code=503,
-                detail="当前已启用真实模型模式，但尚未配置 LLM_API_KEY，请在环境变量中补充后重新部署。",
+                detail="请在侧栏设置中填写写作 API，或配置 LLM_API_KEY。",
             )
 
         endpoint = _normalize_chat_endpoint(self.base_url)
@@ -581,7 +586,7 @@ class OpenAICompatibleLLMClient(LLMClient):
             payload["temperature"] = _REQUEST_TEMPERATURE.get()
             payload["response_format"] = {"type": "json_object"}
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with model_http_client("writing", self.timeout) as client:
             response = await client.post(endpoint, headers=headers, json=payload)
             if (
                 response.status_code == 400
@@ -956,6 +961,11 @@ class OpenAICompatibleLLMClient(LLMClient):
 
 def get_llm_client() -> LLMClient:
     """Return the configured LLM client (OpenAI-compatible or DeepSeek)."""
+    custom = custom_provider("writing")
+    if custom:
+        return OpenAICompatibleLLMClient(
+            custom.api_key, custom.base_url, custom.model, settings.LLM_TIMEOUT_SECONDS
+        )
     mode = settings.LLM_MODE.strip().lower()
     if mode in {"openai", "deepseek"}:
         base_url = settings.LLM_BASE_URL.strip()

@@ -4,8 +4,8 @@ import { PublishBackfillModal } from '@/modules/articles/components/PublishBackf
 import { backfillArticlePublish, type PublishBackfillPayload } from '@/modules/articles/api';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { dedupeInFlight, getCached, invalidateCache, setCached } from '@/shared/cache';
+import { apiRequest } from '@/shared/api';
 import { loadStory } from '@/shared/StoryDialog';
-import { emitWeeklyTargetUpdated, fetchWeeklyTarget } from '@/shared/weeklyTarget';
 import {
   ArrowLeft,
   Loader2,
@@ -230,6 +230,15 @@ export function StudioPage() {
   const [imageConfig, setImageConfig] = useState<StudioImageConfig | null>(
     () => initialCache?.ctx.image_config ?? null,
   );
+  useEffect(() => {
+    const update = () => {
+      void apiRequest<StudioImageConfig>('/studio/image-config')
+        .then(setImageConfig)
+        .catch(() => setFeedback({ variant: 'error', message: '生图配置刷新失败，请稍后刷新页面。' }));
+    };
+    window.addEventListener('contentforge:image-config', update);
+    return () => window.removeEventListener('contentforge:image-config', update);
+  }, []);
   const [articleImages, setArticleImages] = useState<StudioGeneratedImage[]>(
     () => initialCache?.ctx.images ?? [],
   );
@@ -657,14 +666,6 @@ export function StudioPage() {
     setArticle(res.data);
     // An image edit only saves the body. Leave unsaved sidebar and title edits alone.
     if (imageMarkdown !== undefined) return res.data;
-    if (res.data.status === 'published') {
-      void fetchWeeklyTarget().then(({ data }) => {
-          emitWeeklyTargetUpdated({
-            weeklyTarget: data.weekly_target,
-            publishedCount: data.published_count,
-          });
-      }).catch(() => setFeedback({ variant: 'error', message: '稿件已保存，但未能刷新本周进度。' }));
-    }
     setDraftTitle(res.data.title);
     setDraftOutline(res.data.outline);
     setDraftMarkdown(res.data.content_markdown);
@@ -717,9 +718,6 @@ export function StudioPage() {
       setMemoryVersion(v => v + 1);
       setPublishOpen(false);
       setFeedback({ variant: 'success', message: publicationMessage(updated.writing_report) });
-      void fetchWeeklyTarget().then(({ data }) => emitWeeklyTargetUpdated({
-        weeklyTarget: data.weekly_target, publishedCount: data.published_count,
-      })).catch(() => setFeedback({ variant: 'error', message: '稿件已保存，但未能刷新本周进度。' }));
     } catch (error) {
       setFeedback({variant: 'error', message: error instanceof Error ? error.message : '终稿保存失败'});
       throw error;

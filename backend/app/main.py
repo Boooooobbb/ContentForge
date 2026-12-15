@@ -6,12 +6,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.database import ensure_initialized
 from app.core.image_gen import get_image_config_status
+from app.core.model_settings import custom_provider, use_providers
+from app.core.model_settings import router as settings_router
 from app.core.responses import ok
 from app.modules.articles.router import router as articles_router
 from app.modules.sources.router import router as sources_router
@@ -43,18 +45,19 @@ app.add_middleware(
 )
 
 
-@app.get("/api/v1/health", tags=["System"])
+@app.get("/api/v1/health", tags=["System"], dependencies=[Depends(use_providers)])
 def health_check() -> dict[str, Any]:
     """Liveness and runtime mode probe."""
-    mode = settings.LLM_MODE.strip().lower()
+    custom = custom_provider("writing")
+    mode = "openai" if custom else settings.LLM_MODE.strip().lower()
     is_live_llm = mode in {"openai", "deepseek"}
     image_status = get_image_config_status()
     return ok(
         {
             "status": "ok",
             "llm_mode": mode,
-            "llm_model": settings.LLM_MODEL if is_live_llm else None,
-            "llm_configured": is_live_llm and bool(settings.LLM_API_KEY.strip()),
+            "llm_model": custom.model if custom else settings.LLM_MODEL if is_live_llm else None,
+            "llm_configured": bool(custom) or (is_live_llm and bool(settings.LLM_API_KEY.strip())),
             "image_mode": image_status["mode"],
             "image_configured": image_status["configured"],
             "database": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgres",
@@ -63,6 +66,7 @@ def health_check() -> dict[str, Any]:
     )
 
 
+app.include_router(settings_router, prefix="/api/v1/settings", tags=["System"])
 app.include_router(
     sources_router,
     prefix="/api/v1/sources",
@@ -75,11 +79,13 @@ app.include_router(
 )
 app.include_router(
     templates_router,
+    dependencies=[Depends(use_providers)],
     prefix="/api/v1/templates",
     tags=["Module 3: Templates 模板库"],
 )
 app.include_router(
     studio_router,
+    dependencies=[Depends(use_providers)],
     prefix="/api/v1/studio",
     tags=["Module 4: Studio 成稿工作台"],
 )

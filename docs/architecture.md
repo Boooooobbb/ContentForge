@@ -333,6 +333,8 @@ erDiagram
 | Method | Path | 说明 | 返回 `data` |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/health` | 探测后端在线状态、当前 LLM 模式及已挂载模块 | `{ status: "ok", llm_mode, modules: ["sources","topics","templates","studio","articles"] }` |
+| `GET` | `/api/v1/settings/models` | 查看当前浏览器的写作、生图设置，不返回密钥 | `{ writing, image }` |
+| `PATCH` | `/api/v1/settings/models` | 按需传入 `writing` 或 `image`，值为 `{base_url, model, api_key}`，传 `null` 恢复默认 | `{ saved: true }` |
 
 ### 5.1 模块 1：信息源管理（`/api/v1/sources`）
 
@@ -388,7 +390,7 @@ erDiagram
 
 | Method | Path | 请求参数 / Body | 行为与核心规则 | 返回 `data` |
 | --- | --- | --- | --- | --- |
-| `GET` | `/api/v1/articles` | Query: `status?`, `template_id?` | 返回附带 `topic_title`、`template_name`、`template_category` 的稿件列表，以及轻量周进度元信息（`weekly_target: 5`） | `{ items: Article[], meta: { total, published_count, weekly_target } }` |
+| `GET` | `/api/v1/articles` | Query: `status?`, `template_id?` | 返回附带 `topic_title`、`template_name`、`template_category` 的稿件列表，以及稿件统计 | `{ items: Article[], meta: { total, published_count } }` |
 | `GET` | `/api/v1/articles/weekly-review` | 无 | 轻量周度复盘：按所用模板分组展示已发稿件及 `good / average / poor` 计数汇总，不做复杂报表 | `WeeklyReviewGroup[]` |
 | `GET` | `/api/v1/articles/{article_id}` | 无 | 单篇稿件完整详情（供模块 3 爆款反哺提炼拉取原文使用） | `Article` |
 | `PATCH` | `/api/v1/articles/{article_id}/publish` | `{ status?, publish_url?, self_rating?, review_note? }` | 发布回填与轻量复盘：当状态切为 `published` 时强制校验 `publish_url` 非空（或已有值），落库发布链接、自评标签与一句复盘备注 | `Article` |

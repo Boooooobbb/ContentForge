@@ -230,7 +230,7 @@ export function PublishBackfillModal({
             className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3.5 py-2.5 text-[14px] font-normal text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
           />
           <p className="text-[12px] font-normal text-[#92918b]">
-            外部完成群发后粘贴永久链接，作为本周已发进度的真实证明。
+            完成群发后粘贴文章永久链接，方便后续复盘。
           </p>
         </div>
 

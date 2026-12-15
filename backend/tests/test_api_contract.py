@@ -455,7 +455,6 @@ def test_module4_studio_and_module5_articles_closed_loop(client: TestClient) -> 
 
     # 7. Module 5: Articles List, Publish Backfill Validation, & Weekly Review
     articles_list = _assert_ok(client.get("/api/v1/articles"))
-    assert articles_list["meta"]["weekly_target"] == 5
     assert articles_list["meta"]["total"] >= 5
     assert any(a["id"] == article_id and a["template_name"] == "E2E 闭环验证快讯模板" for a in articles_list["items"])
 
@@ -506,21 +505,6 @@ def test_module4_studio_and_module5_articles_closed_loop(client: TestClient) -> 
     assert cleared["self_rating"] is None
     assert cleared["status"] == "published"
     assert cleared["publish_url"] == "https://mp.weixin.qq.com/s/e2e-closed-loop-verified"
-
-    # Configurable weekly target endpoint & persistence
-    target_info = _assert_ok(client.get("/api/v1/articles/weekly-target"))
-    assert target_info["weekly_target"] == 5
-
-    updated_target = _assert_ok(
-        client.put("/api/v1/articles/weekly-target", json={"weekly_target": 8})
-    )
-    assert updated_target["weekly_target"] == 8
-
-    articles_after_target = _assert_ok(client.get("/api/v1/articles"))
-    assert articles_after_target["meta"]["weekly_target"] == 8
-
-    bad_target = client.put("/api/v1/articles/weekly-target", json={"weekly_target": 0})
-    assert bad_target.status_code == 422
 
 
 def test_delete_only_confirmed_article_and_its_studio_records(client: TestClient) -> None:

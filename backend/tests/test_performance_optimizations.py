@@ -113,7 +113,6 @@ def test_articles_list_and_weekly_review_include_content_false_and_limit(
         assert item["content_markdown"] == ""
         assert item["citations"] == []
     assert slim_data["meta"]["published_count"] == full_data["meta"]["published_count"]
-    assert slim_data["meta"]["weekly_target"] == full_data["meta"]["weekly_target"]
 
     review = client.get("/api/v1/articles/weekly-review", params={"include_content": "false"})
     assert review.status_code == 200

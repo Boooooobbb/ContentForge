@@ -21,7 +21,6 @@
   - **可插拔 AI 配图工作流**：右栏 `AI 配图` 面板与专注模式抽屉支持基于文章标题/大纲/选中片段一键生成配图提示词，提供 `2.35:1`（公众号封面）、`16:9`（横版插图）、`4:3`（卡片配图）、`1:1`（方形配图）4 种比例与「编辑极简」「信息概念图」「暖调插画」「质感摄影」4 种风格预设，支持插入光标处 / 文首 / 文末、Markdown 安全预览与公众号 HTML 配图导出，生成历史按文章持久化至 `runtime_kv`；
   - **便捷精修与发布交付**：支持 `Ctrl+S` / `Cmd+S` 保存、实时字数与预计阅读时间统计、一键复制公众号富文本排版 HTML 及导出 `.md` 文件。
 - **稿件与复盘（`/articles`）**
-  - **自定义每周发布目标**：支持在全局左侧导航栏底部或页头进度胶囊随时设定每周目标（`1–50` 篇，默认 `5` 篇），跨页面即时联动并持久化至数据库 `runtime_kv`；
   - **轻量周复盘闭环**：记录公众号正式发布链接、「好 / 一般 / 差」自评（支持清空）与一句话复盘；按模板分组回顾表现，支持一键停用弱模板，或将高赞已发文章送回模板库提炼新结构资产。
 - **写作模板（`/templates`）**
   - **4 类核心骨架**：内置快讯速评、深度拆解、工具实测、观点对垒四类实战骨架，支持独立配置本 IP 语气风格与禁用词；
@@ -53,7 +52,7 @@
        └── 【微循环：换模板 / 补观点指令重新生成】
   6. 写作工作台精修（三栏对照溯源 / 专注模式长文编辑 + AI 配图插入）→ 一键复制到公众号 / 导出 Markdown
   7. 外部发布 → 标「已发」+ 回填发布链接 + 效果自评与一句复盘
-  8. 轻量周复盘（自定义每周发布目标，默认 5 篇）→ 停用差模板 / 将高赞已发文章送回【模板提炼流】
+  8. 轻量周复盘 → 停用差模板 / 将高赞已发文章送回【模板提炼流】
 ```
 
 > **核心硬约束**：**模板负责结构，素材负责事实，严禁纯编**；正文引用编号 `[1]`、`[2]` 可点击直达原始素材与原文链接核验。
@@ -66,7 +65,7 @@
 | --- | --- | --- | --- | --- |
 | 今日选题 | `topics` | **默认首屏（`/` → `/topics`）**：快速开写插队、草稿续写、AI 聚类简报与六视角多维推荐 | `/topics` | `/api/v1/topics` |
 | 写作工作台 | `studio` | **核心创作区**：Codex 三栏对照与专注模式、`[1][2]` 引用溯源、AI 配图生成、公众号复制/MD 导出 | `/studio` | `/api/v1/studio` |
-| 稿件与复盘 | `articles` | **交付与复盘闭环**：自定义每周发布目标（`1–50` 篇）、发布链接回填、按模板轻量周复盘 | `/articles` | `/api/v1/articles` |
+| 稿件与复盘 | `articles` | **交付与复盘闭环**：发布链接回填、按模板轻量周复盘 | `/articles` | `/api/v1/articles` |
 | 写作模板 | `templates` | **结构资产库**：4 类固定骨架管理、「从爆款图文提炼」4 步拆解与历史话题试写验证 | `/templates` | `/api/v1/templates` |
 | 订阅与素材 | `sources` | **信源与素材池**：RSS/Atom 抓取、网页/公众号链接解析、OPML 导入导出、健康度与 Cron 入口 | `/sources` | `/api/v1/sources` |
 
@@ -78,7 +77,7 @@
 - **后端（`backend/`，端口 `8000`）**：Python 3.12+ + FastAPI + SQLAlchemy 2.0 + `uv` + `httpx` + `psycopg[binary]` + Pytest + Ruff
 - **数据库（7 张表）**：
   - 6 张核心业务表：`sources`、`materials`、`templates`、`topic_briefings`、`topic_material_links`、`articles`；
-  - 1 张轻量化持久键值表：`runtime_kv`（用于存储每周发布目标 `editorial_settings`、订阅源调度与健康历史 `sources_state`、工作台文章配图记录等运行时数据）；
+  - 1 张轻量化持久键值表：`runtime_kv`（用于存储订阅源调度与健康历史 `sources_state`、工作台文章配图记录等运行时数据）；
   - 本地默认使用 SQLite（`backend/data/contentforge.db`），生产环境支持 PostgreSQL / Neon（自动识别 `DATABASE_URL`、`DATABASE_URL_POOLED`、`POSTGRES_URL` 并规范化为 `postgresql+psycopg://`）。
 - **AI 抽象层**：
   - 文本生成：`backend/app/core/llm.py` 统一封装 `OpenAICompatibleLLMClient`（兼容 DeepSeek、OpenAI、OpenRouter、通义千问、豆包等）；
@@ -124,7 +123,7 @@ ContentForge/
 │       ├── conftest.py
 │       ├── test_api_contract.py        # 全链路 API 契约与闭环测试
 │       ├── test_sources_module.py      # 信源抓取、SSRF、WeChat 正文、OPML 与持久化单测
-│       ├── test_articles_weekly_target.py # 每周发布目标配置与持久化单测
+│       ├── test_model_settings.py  # 模型设置和浏览器隔离测试
 │       ├── test_llm_adapter.py         # LLM 适配器与 DeepSeek 兼容性测试
 │       ├── test_topics_recommendation.py # 选题多维评分与六视角推荐排序测试
 │       └── test_studio_image_gen.py    # AI 配图生成、持久化与安全预览导出测试
@@ -136,9 +135,8 @@ ContentForge/
         ├── shared/                     # 共享底座（暖羊皮纸主题组件与状态同步）
         │   ├── api.ts                  # API 请求与错误处理
         │   ├── types.ts                # 前后端共享 TypeScript 类型
-        │   ├── weeklyTarget.ts         # 每周目标校验、localStorage 缓存与跨组件事件总线
         │   ├── components/             # 统一 UI 原语（Button / Card / PillChip / Modal 等）
-        │   └── layout/                 # AppShell 全局可折叠侧边栏 + 内联每周目标设置
+        │   └── layout/                 # AppShell 全局可折叠侧边栏 + 模型设置
         └── modules/                    # 按页面与功能域划分的前端模块
             ├── sources/
             ├── topics/                 # index / TopicCard / utils / api / Modals
@@ -222,6 +220,8 @@ npm run build
 ---
 
 ## AI 模型与生图接口配置
+
+点击侧栏底部的齿轮，分别填写写作和生图服务的 HTTPS 地址、模型名和 API Key。支持 OpenAI 兼容的 `/chat/completions` 和 `/images/generations`，地址可填带版本号的基础地址或完整接口。自定义配置仅对当前浏览器生效，保存在加密的 HttpOnly Cookie 中，有效期 180 天。清除 Cookie 或恢复默认后会使用下方环境变量。修改地址时需要重新输入密钥。
 
 ### 1. 大模型（LLM）切换
 

@@ -125,8 +125,8 @@ export function StudioImagePanel({
             <ImagePlus className="h-3.5 w-3.5 text-[#72706b]" />
             <span className="text-[12px] font-medium text-[#27251e]">
               {isLiveApi
-                ? `生图模型就绪 · ${imageConfig?.model || '已接入'}`
-                : 'AI 生图接口预留中'}
+                ? `生图模型 · ${imageConfig?.model || '已接入'}`
+                : '未配置生图 API'}
             </span>
           </div>
           <span
@@ -136,13 +136,13 @@ export function StudioImagePanel({
                 : 'border border-[#d1d1cd] bg-[#f4f1ea] text-[#72706b]'
             }`}
           >
-            {isLiveApi ? '真实出图' : '占位联调'}
+            {isLiveApi ? '真实出图' : '占位图'}
           </span>
         </div>
         <p className="mt-1.5 text-[11px] font-normal leading-[1.5] text-[#92918b]">
           {isLiveApi
             ? '当前已接入真实生图接口，生成后可一键插入正文与导出。'
-            : '接口地址暂留空，生成时返回同比例预览图占位；后续填入生图 API（IMAGE_MODE / KEY / BASE_URL）即可无缝切换真图。'}
+            : '可在侧栏底部的设置中添加生图 API。'}
         </p>
       </div>
 

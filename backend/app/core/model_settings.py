@@ -1,0 +1,233 @@
+"""Browser-specific OpenAI-compatible providers. Never mutate deployment settings."""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import socket
+from collections.abc import AsyncIterator
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Annotated, Any
+
+import httpx
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import Engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.core.models import RuntimeKV
+from app.core.responses import ok
+
+_COOKIE_AGE = 180 * 86400
+_KEY = "model_cookie_key_v1"
+_LABELS = {"writing": "写作", "image": "生图"}
+DbSession = Annotated[Session, Depends(get_db)]
+
+
+@dataclass(frozen=True)
+class Provider:
+    base_url: str
+    model: str
+    api_key: str = field(repr=False)
+
+
+_current: ContextVar[dict[str, Provider] | None] = ContextVar("model_settings", default=None)
+
+
+def custom_provider(kind: str) -> Provider | None:
+    return (_current.get() or {}).get(kind)
+
+
+def _default_image() -> Provider | None:
+    if (
+        settings.IMAGE_MODE.strip().lower() in {"openai", "openai_compatible", "live"}
+        and settings.IMAGE_API_KEY.strip()
+        and settings.IMAGE_BASE_URL.strip()
+    ):
+        return Provider(
+            settings.IMAGE_BASE_URL, settings.IMAGE_MODEL.strip(), settings.IMAGE_API_KEY
+        )
+    return None
+
+
+def image_provider() -> Provider | None:
+    return custom_provider("image") or _default_image()
+
+
+@lru_cache(maxsize=8)
+def _cipher(engine: Engine) -> Fernet:
+    with Session(engine) as db:
+        return _load_key(db)
+
+
+def _load_key(db: Session) -> Fernet:
+    # Share the encryption key across serverless instances. Credentials stay in cookies.
+    row = db.get(RuntimeKV, _KEY)
+    if row is None:
+        key = Fernet.generate_key()
+        db.add(RuntimeKV(key=_KEY, value={"key": key.decode()}))
+        try:
+            db.commit()
+            return Fernet(key)
+        except IntegrityError:
+            db.rollback()
+            row = db.get_one(RuntimeKV, _KEY)
+    return Fernet(row.value["key"])
+
+
+def _read(request: Request, db: DbSession) -> dict[str, Provider]:
+    providers = {}
+    cipher = None
+    for kind in _LABELS:
+        value = request.cookies.get(f"cf_{kind}")
+        if not value:
+            continue
+        cipher = cipher or _cipher(db.get_bind())
+        try:
+            data = json.loads(cipher.decrypt(value, ttl=_COOKIE_AGE))
+        except InvalidToken:
+            continue
+        if data.pop("kind") == kind:
+            providers[kind] = Provider(**data)
+    return providers
+
+
+async def use_providers(
+    response: Response, providers: Annotated[dict[str, Provider], Depends(_read)]
+) -> AsyncIterator[None]:
+    if providers:
+        response.headers["Cache-Control"] = "private, no-store"
+    token = _current.set(providers)
+    try:
+        yield
+    finally:
+        _current.reset(token)
+
+
+async def _pin_public_host(request: httpx.Request) -> None:
+    # Connect directly to the checked address, retaining Host and TLS verification.
+    host = request.url.raw_host.decode()
+    try:
+        records = await asyncio.wait_for(
+            asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM), 8
+        )
+    except (OSError, TimeoutError, UnicodeError) as exc:
+        raise HTTPException(502, "无法解析 API 地址，请在设置中检查域名。") from exc
+    ips = [ipaddress.ip_address(item[4][0]) for item in records]
+    if not ips or any(not ip.is_global or ip.is_multicast or ip.is_reserved for ip in ips):
+        raise HTTPException(400, "自定义 API 仅支持公网 HTTPS 地址。")
+    request.extensions["sni_hostname"] = host
+    request.url = request.url.copy_with(host=str(min(ips, key=lambda ip: ip.version)))
+
+
+def model_http_client(kind: str, timeout: float) -> httpx.AsyncClient:
+    if custom_provider(kind):
+        return httpx.AsyncClient(
+            timeout=timeout, trust_env=False, event_hooks={"request": [_pin_public_host]}
+        )
+    return httpx.AsyncClient(timeout=timeout)
+
+
+def _validate(kind: str, data: Any) -> Provider:
+    label = _LABELS[kind]
+    if not isinstance(data, dict) or any(not isinstance(v, str) for v in data.values()):
+        raise HTTPException(400, f"{label} API 配置格式错误。")
+    base = data.get("base_url", "").strip().rstrip("/")
+    model = data.get("model", "").strip()
+    key = data.get("api_key", "").strip()
+    try:
+        url = httpx.URL(base)
+    except httpx.InvalidURL:
+        url = httpx.URL()
+    if (
+        url.scheme != "https"
+        or not url.host
+        or url.port not in (None, 443)
+        or url.userinfo
+        or "?" in base
+        or "#" in base
+        or "\\" in base
+        or "%" in url.host
+        or len(base.encode()) > 512
+        or "." not in url.host
+        or url.host.endswith(".local")
+    ):
+        raise HTTPException(400, f"{label} API 请填写公网 HTTPS 地址，不含账号或查询参数。")
+    try:
+        literal = ipaddress.ip_address(url.host)
+    except ValueError:
+        pass
+    else:
+        if not literal.is_global or literal.is_multicast or literal.is_reserved:
+            raise HTTPException(400, f"{label} API 仅支持公网地址。")
+    if not model or len(model.encode()) > 160 or not model.isprintable():
+        raise HTTPException(400, f"请填写有效的{label}模型名。")
+    previous = custom_provider(kind)
+    if not key and previous and previous.base_url == base:
+        key = previous.api_key
+    if not key or len(key) > 1024 or not key.isascii() or not key.isprintable() or " " in key:
+        raise HTTPException(400, f"请填写有效的{label} API Key，更换地址需重新填写。")
+    return Provider(base, model, key)
+
+
+router = APIRouter(dependencies=[Depends(use_providers)])
+
+
+@router.get("/models")
+def read_models(response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "private, no-store"
+    image = _default_image()
+    defaults = {
+        "writing": settings.LLM_MODEL if settings.LLM_API_KEY.strip() else "未配置",
+        "image": (image.model or "已配置") if image else "占位图",
+    }
+    result = {}
+    for kind, default in defaults.items():
+        custom = custom_provider(kind)
+        result[kind] = {
+            "default_model": default,
+            "base_url": custom.base_url if custom else "",
+            "model": custom.model if custom else "",
+        }
+    return ok(result)
+
+
+@router.patch("/models")
+async def save_models(request: Request, response: Response, db: DbSession) -> dict[str, Any]:
+    # Parse locally so validation failures never echo input secrets.
+    if request.headers.get("content-type", "").split(";")[0] != "application/json":
+        raise HTTPException(415, "请提交 JSON 配置。")
+    try:
+        changes = await request.json()
+    except ValueError as exc:
+        raise HTTPException(400, "配置格式错误。") from exc
+    if not isinstance(changes, dict) or not changes or changes.keys() - _LABELS.keys():
+        raise HTTPException(400, "请选择写作或生图 API。")
+    updates = {k: _validate(k, v) if v is not None else None for k, v in changes.items()}
+    cipher = await run_in_threadpool(_cipher, db.get_bind()) if any(updates.values()) else None
+    response.headers["Cache-Control"] = "private, no-store"
+    for kind, provider in updates.items():
+        name = f"cf_{kind}"
+        if provider is None:
+            response.delete_cookie(name, path="/api/v1")
+            continue
+        assert cipher
+        raw = json.dumps({"kind": kind, **vars(provider)}, ensure_ascii=False).encode()
+        response.set_cookie(
+            name,
+            cipher.encrypt(raw).decode(),
+            path="/api/v1",
+            max_age=_COOKIE_AGE,
+            httponly=True,
+            samesite="strict",
+            secure=request.url.scheme == "https"
+            or request.url.hostname not in {"localhost", "127.0.0.1", "testserver"},
+        )
+    return ok({"saved": True})

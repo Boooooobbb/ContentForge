@@ -16,6 +16,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.core.config import settings
+from app.core.model_settings import image_provider, model_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -250,7 +251,7 @@ class OpenAICompatibleImageClient(ImageGeneratorClient):
             payload["model"] = self.model
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
+            async with model_http_client("image", self.timeout) as client:
                 response = await client.post(endpoint, headers=headers, json=payload)
                 response.raise_for_status()
                 body = response.json()
@@ -263,7 +264,7 @@ class OpenAICompatibleImageClient(ImageGeneratorClient):
             status = exc.response.status_code
             raise HTTPException(
                 status_code=502,
-                detail=f"生图接口返回异常（HTTP {status}），请检查 IMAGE_API_KEY、IMAGE_BASE_URL 与 IMAGE_MODEL。",
+                detail=f"生图接口返回异常（HTTP {status}），请检查生图 API 的密钥、地址和模型名。",
             ) from exc
         except httpx.RequestError as exc:
             raise HTTPException(
@@ -313,17 +314,11 @@ class OpenAICompatibleImageClient(ImageGeneratorClient):
 
 def get_image_config_status() -> dict[str, Any]:
     """Return non-secret image generation mode & supported presets."""
-    mode = (settings.IMAGE_MODE or "placeholder").strip().lower()
-    wants_live = mode in {"openai", "openai_compatible", "live"}
-    configured = wants_live and bool(settings.IMAGE_API_KEY.strip()) and bool(
-        settings.IMAGE_BASE_URL.strip()
-    )
-    effective_mode = "openai_compatible" if configured else "placeholder"
-
+    provider = image_provider()
     return {
-        "mode": effective_mode,
-        "configured": configured,
-        "model": settings.IMAGE_MODEL.strip() if configured else "",
+        "mode": "openai_compatible" if provider else "placeholder",
+        "configured": provider is not None,
+        "model": provider.model if provider else "",
         "supported_ratios": [
             {"value": key, "label": cfg["label"]}
             for key, cfg in SUPPORTED_IMAGE_RATIOS.items()
@@ -337,13 +332,12 @@ def get_image_config_status() -> dict[str, Any]:
 
 def get_image_generator_client() -> ImageGeneratorClient:
     """Return configured image client or clean placeholder client when API is unassigned."""
-    mode = (settings.IMAGE_MODE or "placeholder").strip().lower()
-    wants_live = mode in {"openai", "openai_compatible", "live"}
-    if wants_live and settings.IMAGE_API_KEY.strip() and settings.IMAGE_BASE_URL.strip():
+    provider = image_provider()
+    if provider:
         return OpenAICompatibleImageClient(
-            api_key=settings.IMAGE_API_KEY,
-            base_url=settings.IMAGE_BASE_URL,
-            model=settings.IMAGE_MODEL,
+            api_key=provider.api_key,
+            base_url=provider.base_url,
+            model=provider.model,
             timeout=settings.IMAGE_TIMEOUT_SECONDS,
         )
     return PlaceholderImageClient()

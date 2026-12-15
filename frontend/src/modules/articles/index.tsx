@@ -2,19 +2,14 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
-  type KeyboardEvent,
 } from 'react';
 import { publicationMessage } from '@/shared/WritingMemory';
 import { useNavigate } from 'react-router-dom';
 import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import {
   Loader2,
-  Minus,
-  Plus,
   Trash2,
-  X,
 } from 'lucide-react';
 import {
   ActionMenu,
@@ -25,7 +20,6 @@ import {
   Modal,
   NoticeBanner,
   PageHeader,
-  PillChip,
   UnderlineTabs,
 } from '@/shared/components/ui';
 import {
@@ -46,18 +40,6 @@ import {
   fetchWeeklyReview,
   type PublishBackfillPayload,
 } from './api';
-import {
-  clampWeeklyTarget,
-  emitWeeklyTargetUpdated,
-  MAX_WEEKLY_TARGET,
-  MIN_WEEKLY_TARGET,
-  parseWeeklyTargetInput,
-  readCachedWeeklyTarget,
-  subscribeWeeklyTargetUpdated,
-  updateWeeklyTarget,
-  WEEKLY_TARGET_PRESETS,
-  writeCachedWeeklyTarget,
-} from '@/shared/weeklyTarget';
 import { PublishBackfillModal } from './components/PublishBackfillModal';
 import { WeeklyReviewTab } from './components/WeeklyReviewTab';
 
@@ -104,7 +86,6 @@ interface ArticlesListCache {
   meta: {
     total: number;
     published_count: number;
-    weekly_target: number;
   };
   templates: Template[];
 }
@@ -122,12 +103,10 @@ export function ArticlesPage() {
   const [meta, setMeta] = useState<{
     total: number;
     published_count: number;
-    weekly_target: number;
   }>(() =>
     cachedInit?.meta ?? {
       total: 0,
       published_count: 0,
-      weekly_target: readCachedWeeklyTarget(),
     },
   );
   const [templates, setTemplates] = useState<Template[]>(() => cachedInit?.templates ?? []);
@@ -141,15 +120,6 @@ export function ArticlesPage() {
     variant: 'info' | 'success' | 'error';
     message: string;
   } | null>(null);
-
-  // Weekly target popover state
-  const targetPopoverRef = useRef<HTMLDivElement | null>(null);
-  const [targetPopoverOpen, setTargetPopoverOpen] = useState<boolean>(false);
-  const [draftTargetInput, setDraftTargetInput] = useState<string>(() =>
-    String(readCachedWeeklyTarget()),
-  );
-  const [savingTarget, setSavingTarget] = useState<boolean>(false);
-  const [targetError, setTargetError] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<Article | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -181,9 +151,6 @@ export function ArticlesPage() {
 
       setArticles(listRes.data.items);
       setMeta(listRes.data.meta);
-      if (listRes.data.meta.weekly_target > 0) {
-        writeCachedWeeklyTarget(listRes.data.meta.weekly_target);
-      }
       setTemplates(tplRes.data);
 
       if (isUnfiltered) {
@@ -193,11 +160,9 @@ export function ArticlesPage() {
           templates: tplRes.data,
         });
       }
-      return listRes.data.meta;
     } catch (err) {
       const msg = err instanceof Error ? err.message : '加载稿件列表失败';
       setFeedback({ variant: 'error', message: msg });
-      return null;
     } finally {
       setLoadingList(false);
     }
@@ -232,112 +197,6 @@ export function ArticlesPage() {
     }
   }, [activeTab, loadWeeklyData]);
 
-  useEffect(() => {
-    return subscribeWeeklyTargetUpdated((detail) => {
-      setMeta((prev) => ({
-        ...prev,
-        weekly_target: detail.weeklyTarget,
-        ...(typeof detail.publishedCount === 'number'
-          ? { published_count: detail.publishedCount }
-          : {}),
-      }));
-      if (!targetPopoverOpen) {
-        setDraftTargetInput(String(detail.weeklyTarget));
-      }
-    });
-  }, [targetPopoverOpen]);
-
-  useEffect(() => {
-    if (!targetPopoverOpen) return;
-
-    const handleMouseDown = (event: MouseEvent) => {
-      if (savingTarget) return;
-      if (
-        targetPopoverRef.current &&
-        !targetPopoverRef.current.contains(event.target as Node)
-      ) {
-        setTargetPopoverOpen(false);
-        setTargetError(null);
-      }
-    };
-
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !savingTarget) {
-        setTargetPopoverOpen(false);
-        setTargetError(null);
-      }
-    };
-
-    document.addEventListener('mousedown', handleMouseDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handleMouseDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [targetPopoverOpen, savingTarget]);
-
-  const toggleTargetPopover = () => {
-    if (targetPopoverOpen) {
-      if (savingTarget) return;
-      setTargetPopoverOpen(false);
-      setTargetError(null);
-      return;
-    }
-    setDraftTargetInput(String(meta.weekly_target));
-    setTargetError(null);
-    setTargetPopoverOpen(true);
-  };
-
-  const closeTargetPopover = () => {
-    if (savingTarget) return;
-    setTargetPopoverOpen(false);
-    setTargetError(null);
-  };
-
-  const stepDraftTarget = (delta: number) => {
-    const current = parseWeeklyTargetInput(draftTargetInput) ?? meta.weekly_target;
-    setDraftTargetInput(String(clampWeeklyTarget(current + delta)));
-    setTargetError(null);
-  };
-
-  const handleSaveTarget = async () => {
-    const parsed = parseWeeklyTargetInput(draftTargetInput);
-    if (parsed === null) {
-      setTargetError(`请输入 ${MIN_WEEKLY_TARGET}–${MAX_WEEKLY_TARGET} 之间的整数`);
-      return;
-    }
-
-    setSavingTarget(true);
-    setTargetError(null);
-    try {
-      const res = await updateWeeklyTarget(parsed);
-      setMeta((prev) => ({
-        ...prev,
-        weekly_target: res.data.weekly_target,
-        published_count: res.data.published_count,
-      }));
-      setTargetPopoverOpen(false);
-      setFeedback({
-        variant: 'success',
-        message: `每周发布目标已更新为 ${res.data.weekly_target} 篇。`,
-      });
-    } catch (err) {
-      setTargetError(err instanceof Error ? err.message : '保存每周目标失败');
-    } finally {
-      setSavingTarget(false);
-    }
-  };
-
-  const handleTargetInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      void handleSaveTarget();
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      closeTargetPopover();
-    }
-  };
-
   const handleDelete = async () => {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
@@ -349,13 +208,7 @@ export function ArticlesPage() {
       setWeeklyGroups([]);
       for (const key of ['articles:', 'topics:', 'studio:', 'templates:']) invalidateCache(key);
       setFeedback({ variant: 'success', message: '已删除《' + deleteTarget.title + '》及其复盘记录。' });
-      const refreshed = await loadListData();
-      if (refreshed) {
-        emitWeeklyTargetUpdated({
-          weeklyTarget: refreshed.weekly_target,
-          publishedCount: refreshed.published_count,
-        });
-      }
+      await loadListData();
       if (activeTab === 'weekly') await loadWeeklyData();
     } catch (err) {
       setDeleteTarget(null);
@@ -387,17 +240,10 @@ export function ArticlesPage() {
         return next;
       });
 
-      const refreshedMeta = await loadListData();
+      await loadListData();
       invalidateCache('articles:');
       invalidateCache('topics:');
       invalidateCache('studio:');
-      if (refreshedMeta) {
-        emitWeeklyTargetUpdated({
-          weeklyTarget: refreshedMeta.weekly_target,
-          publishedCount: refreshedMeta.published_count,
-        });
-      }
-
       if (activeTab === 'weekly') {
         await loadWeeklyData();
       }
@@ -419,155 +265,12 @@ export function ArticlesPage() {
     }
   };
 
-  const targetReached = meta.published_count >= meta.weekly_target;
-  const parsedDraftTarget = parseWeeklyTargetInput(draftTargetInput);
-
   return (
     <div className="space-y-6">
       <PageHeader
         title="稿件与复盘"
         description="跟踪成稿进度、留存发布链接，并按模板做轻量周度复盘"
-        actions={
-          <div ref={targetPopoverRef} className="relative">
-            <button
-              type="button"
-              onClick={toggleTargetPopover}
-              aria-expanded={targetPopoverOpen}
-              aria-haspopup="dialog"
-              title="点击自定义每周发布目标"
-              className={`inline-flex items-center rounded-full border px-3 py-1.5 text-[12px] font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35 focus-visible:ring-offset-1 focus-visible:ring-offset-[#faf8f5] ${
-                targetReached
-                  ? 'border-[#27251e] bg-[#27251e] text-[#faf8f5] hover:bg-[#27251e]/90'
-                  : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#27251e] hover:border-[#27251e]/40 hover:bg-[#f4f1ea]/60'
-              }`}
-            >
-              本周已发 {meta.published_count} / {meta.weekly_target} 篇
-            </button>
-
-            {targetPopoverOpen && (
-              <div
-                role="dialog"
-                aria-label="设置每周发布目标"
-                className="absolute right-0 top-full z-30 mt-2 w-[272px] space-y-3 rounded-[16px] border border-[#d1d1cd] bg-[#fdfbfa] p-4 shadow-subtle"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <h2 className="text-[14px] font-medium leading-[1.4] text-[#27251e]">
-                      设置每周目标
-                    </h2>
-                    <p className="text-[12px] font-normal leading-[1.4] text-[#72706b]">
-                      按自己的更新节奏设定（{MIN_WEEKLY_TARGET}–
-                      {MAX_WEEKLY_TARGET} 篇/周）
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={closeTargetPopover}
-                    disabled={savingTarget}
-                    aria-label="关闭设置弹窗"
-                    className="rounded-[6px] p-1 text-[#92918b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e] disabled:opacity-50"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {WEEKLY_TARGET_PRESETS.map((preset) => (
-                    <PillChip
-                      key={preset}
-                      active={parsedDraftTarget === preset}
-                      disabled={savingTarget}
-                      onClick={() => {
-                        setDraftTargetInput(String(preset));
-                        setTargetError(null);
-                      }}
-                      className="px-2.5 py-1 text-[12px]"
-                    >
-                      {preset} 篇
-                    </PillChip>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <div className="flex flex-1 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => stepDraftTarget(-1)}
-                      disabled={
-                        savingTarget ||
-                        (parsedDraftTarget !== null &&
-                          parsedDraftTarget <= MIN_WEEKLY_TARGET)
-                      }
-                      aria-label="减少每周目标"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-[#d1d1cd] bg-[#faf8f5] text-[#27251e] transition-colors hover:bg-[#ece8df] disabled:opacity-45"
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      min={MIN_WEEKLY_TARGET}
-                      max={MAX_WEEKLY_TARGET}
-                      step={1}
-                      value={draftTargetInput}
-                      disabled={savingTarget}
-                      autoFocus
-                      onChange={(e) => {
-                        setDraftTargetInput(e.target.value);
-                        setTargetError(null);
-                      }}
-                      onKeyDown={handleTargetInputKeyDown}
-                      aria-label="每周目标篇数"
-                      className="h-8 w-full min-w-0 rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 text-center text-[14px] font-medium tabular-nums text-[#27251e] focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => stepDraftTarget(1)}
-                      disabled={
-                        savingTarget ||
-                        (parsedDraftTarget !== null &&
-                          parsedDraftTarget >= MAX_WEEKLY_TARGET)
-                      }
-                      aria-label="增加每周目标"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-[#d1d1cd] bg-[#faf8f5] text-[#27251e] transition-colors hover:bg-[#ece8df] disabled:opacity-45"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <span className="shrink-0 text-[12px] font-normal text-[#72706b]">
-                    篇 / 周
-                  </span>
-                </div>
-
-                {targetError && (
-                  <p className="text-[12px] font-normal leading-[1.4] text-[#9a3412]">
-                    {targetError}
-                  </p>
-                )}
-
-                <div className="flex items-center justify-end gap-2 border-t border-[#e5e3de] pt-2.5">
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    disabled={savingTarget}
-                    onClick={closeTargetPopover}
-                  >
-                    取消
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="xs"
-                    loading={savingTarget}
-                    onClick={() => void handleSaveTarget()}
-                  >
-                    保存目标
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
-        }
       />
-
 
       {feedback && (
         <NoticeBanner

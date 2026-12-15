@@ -12,7 +12,7 @@ from app.core.database import get_db
 from app.core.models import Article, Template
 from app.core.responses import ok
 from app.modules.articles import service
-from app.modules.articles.schemas import ArticlePublishRequest, WeeklyTargetUpdate
+from app.modules.articles.schemas import ArticlePublishRequest
 from app.modules.studio.schemas import WritingOptions
 
 router = APIRouter()
@@ -46,21 +46,6 @@ def get_weekly_review(
 ) -> dict[str, Any]:
     """Lightweight weekly review grouped by template (must precede /{article_id})."""
     return ok(service.get_weekly_review(db, include_content=include_content))
-
-
-@router.get("/weekly-target")
-def get_weekly_target(db: DbSession) -> dict[str, Any]:
-    """Get user-configurable weekly publishing target (must precede /{article_id})."""
-    return ok(service.get_weekly_target_info(db))
-
-
-@router.put("/weekly-target")
-def update_weekly_target(
-    payload: WeeklyTargetUpdate,
-    db: DbSession,
-) -> dict[str, Any]:
-    """Update user-configurable weekly publishing target (must precede /{article_id})."""
-    return ok(service.set_weekly_target(db, payload.weekly_target))
 
 
 @router.post("/writing-memory/{template_id}")

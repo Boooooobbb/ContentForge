@@ -393,15 +393,7 @@ export interface ArticleListResult {
   meta: {
     total: number;
     published_count: number;
-    weekly_target: number;
   };
-}
-
-export interface WeeklyTargetSetting {
-  weekly_target: number;
-  published_count: number;
-  min: number;
-  max: number;
 }
 
 export interface StudioImageConfig {
