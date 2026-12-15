@@ -8,11 +8,7 @@ import type {
   TopicBriefing,
   TopicStatus,
 } from '@/shared/types';
-import {
-  detectUrlInInput,
-  extractIdeaTitle,
-  type TopicRecommendationSort,
-} from './utils';
+import { detectUrlInInput, extractIdeaTitle } from './utils';
 
 export interface ApiResult<T> {
   data: T;
@@ -41,34 +37,6 @@ export interface HeroSubmitResult {
   title: string;
 
   wasUrl: boolean;
-}
-
-export async function listTopics(params?: {
-  status?: TopicStatus | 'all';
-  date?: string;
-  sortBy?: TopicRecommendationSort | 'recent';
-  includeContent?: boolean;
-  lite?: boolean;
-}): Promise<ApiResult<TopicBriefing[]>> {
-  const search = new URLSearchParams();
-  if (params?.status && params.status !== 'all') {
-    search.set('status', params.status);
-  }
-  if (params?.date) {
-    search.set('date', params.date);
-  }
-  if (params?.sortBy) {
-    search.set('sort_by', params.sortBy);
-  }
-  if (params?.lite) {
-    search.set('lite', 'true');
-  } else {
-    search.set('include_content', params?.includeContent === true ? 'true' : 'false');
-  }
-  const queryStr = search.toString();
-  const path = queryStr ? `/topics?${queryStr}` : '/topics';
-
-  return requestData<TopicBriefing[]>(path);
 }
 
 export async function fetchLatestDraft(): Promise<ApiResult<Article | null>> {

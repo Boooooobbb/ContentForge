@@ -1,16 +1,3 @@
-import type { TopicBriefing, TopicStatus } from '@/shared/types';
-
-export type TopicDeskFilter = 'writable' | 'starred' | 'drafted' | 'ignored' | 'all';
-
-export type TopicRecommendationSort =
-  | 'balanced'
-  | 'diversity'
-  | 'novelty'
-  | 'timeliness'
-  | 'relevance'
-  | 'depth'
-  | 'heat';
-
 export function formatShortDateTime(iso: string | null | undefined): string {
   if (!iso) return '时间未知';
   const date = new Date(iso);
@@ -19,26 +6,6 @@ export function formatShortDateTime(iso: string | null | undefined): string {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
     date.getMinutes(),
   )}`;
-}
-
-export function getDeskFilterOptions(): Array<{ value: TopicDeskFilter; label: string }> {
-  return [
-    { value: 'writable', label: '热点前四' },
-    { value: 'starred', label: '已标星' },
-    { value: 'drafted', label: '已成稿' },
-    { value: 'ignored', label: '已忽略' },
-    { value: 'all', label: '全部' },
-  ];
-}
-
-export function isWritableStatus(status: TopicStatus): boolean {
-  return status === 'pending' || status === 'starred' || status === 'selected';
-}
-
-export function matchesDeskFilter(topic: TopicBriefing, filter: TopicDeskFilter): boolean {
-  if (filter === 'all') return true;
-  if (filter === 'writable') return isWritableStatus(topic.status);
-  return topic.status === filter;
 }
 
 export function extractHost(url: string): string {

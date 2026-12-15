@@ -102,7 +102,7 @@ export function ManualTopicModal({
             disabled={isBusy}
             onClick={() => void handleSubmit(false)}
           >
-            仅加入今日清单
+            仅保存选题
           </Button>
           <Button
             variant="primary"

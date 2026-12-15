@@ -8,17 +8,17 @@ import {
 } from 'react';
 import {
   ArrowLeft,
+  GitMerge,
+  RefreshCw,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ActionMenu,
   Button,
   Card,
   EmptyState,
   NoticeBanner,
-  UnderlineTabs,
 } from '@/shared/components/ui';
-import { getCached, invalidateCache, setCached, nextPoolReset, poolDay } from '@/shared/cache';
+import { invalidateCache, nextPoolReset, poolDay } from '@/shared/cache';
 import type {
   Article,
   ManualTopicPayload,
@@ -29,7 +29,6 @@ import {
   createManualTopic,
   fetchLatestDraft,
   listActiveTemplates,
-  listTopics,
   mergeTopics,
   submitHeroInput,
   fetchRankedTopics,
@@ -41,20 +40,7 @@ import {
 import { ManualTopicModal } from './ManualTopicModal';
 import { MergeTopicsModal } from './MergeTopicsModal';
 import { TopicCard } from './TopicCard';
-import {
-  formatChineseToday,
-  getDeskFilterOptions,
-  matchesDeskFilter,
-  type TopicDeskFilter,
-} from './utils';
-
-const TOPICS_PAGE_CACHE_KEY = 'topics:page';
-
-interface TopicsPageCache {
-  topics: TopicBriefing[];
-  activeTemplates: Template[];
-  latestDraft: Article | null;
-}
+import { formatChineseToday } from './utils';
 
 type TopicsView = 'home' | 'recommended' | 'breaking';
 
@@ -91,17 +77,10 @@ export function TopicsPage() {
         ? 'breaking'
         : 'home';
 
-  const cachedInit = getCached<TopicsPageCache>(TOPICS_PAGE_CACHE_KEY);
-
-  const [topics, setTopics] = useState<TopicBriefing[]>(() => cachedInit?.topics ?? []);
-  const [activeTemplates, setActiveTemplates] = useState<Template[]>(
-    () => cachedInit?.activeTemplates ?? [],
-  );
-  const [latestDraft, setLatestDraft] = useState<Article | null>(
-    () => cachedInit?.latestDraft ?? null,
-  );
-  const [deskFilter, setDeskFilter] = useState<TopicDeskFilter>('writable');
-  const [loading, setLoading] = useState(() => !cachedInit);
+  const [topics, setTopics] = useState<TopicBriefing[]>([]);
+  const [activeTemplates, setActiveTemplates] = useState<Template[]>([]);
+  const [latestDraft, setLatestDraft] = useState<Article | null>(null);
+  const [loading, setLoading] = useState(true);
 
   // Hero quick-start input state
   const [heroText, setHeroText] = useState('');
@@ -110,7 +89,7 @@ export function TopicsPage() {
   const [submittingHero, setSubmittingHero] = useState(false);
 
   // Actions state
-  const [syncingCluster, setSyncingCluster] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [busyTopicId, setBusyTopicId] = useState<number | null>(null);
 
   // Merge mode state (hidden by default so cards stay airy)
@@ -123,36 +102,24 @@ export function TopicsPage() {
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualSubmittingMode, setManualSubmittingMode] = useState<'stay' | 'studio' | null>(null);
 
-
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
   const requestId = useRef(0);
-  const loadAll = useCallback(async (opts?: { background?: boolean; refresh?: boolean }) => {
+  const loadView = useCallback(async (refresh = false) => {
     const id = ++requestId.current;
-    const showLoading = !opts?.background;
-    if (showLoading) {
-      setLoading(true);
-    }
     try {
-      const ranked = activeView === 'recommended' ? (await fetchRankedTopics(opts?.refresh)).data : [];
+      if (activeView === 'breaking') {
+        const [templates, draft] = await Promise.all([listActiveTemplates(), fetchLatestDraft()]);
+        if (id !== requestId.current) return;
+        setActiveTemplates(templates.data);
+        setLatestDraft(draft.data);
+        return;
+      }
+      const { data } = await fetchRankedTopics(refresh);
       if (id !== requestId.current) return;
-      const [topicsRes, templatesRes, draftRes] = await Promise.all([
-        listTopics({ sortBy: 'recent', includeContent: false }),
-        listActiveTemplates(),
-        fetchLatestDraft(),
-      ]);
-      if (id !== requestId.current) return;
-      const ids = new Set(ranked.map(topic => topic.id));
-      const items = [...ranked, ...topicsRes.data.filter(topic => !ids.has(topic.id))];
-      setTopics(items);
-      setActiveTemplates(templatesRes.data);
-      setLatestDraft(draftRes.data);
-      setCached<TopicsPageCache>(TOPICS_PAGE_CACHE_KEY, {
-        topics: items,
-        activeTemplates: templatesRes.data,
-        latestDraft: draftRes.data,
-      });
-      return ranked.length;
+      setTopics(data.slice(0, 4));
+      setSelectedForMerge([]);
+      setMergeMode(false);
     } catch (err) {
       if (id !== requestId.current) return;
       setFeedback({
@@ -166,7 +133,9 @@ export function TopicsPage() {
   }, [activeView]);
 
   useEffect(() => {
-    void loadAll({ background: activeView !== 'recommended' && Boolean(getCached(TOPICS_PAGE_CACHE_KEY)) });
+    if (activeView === 'home') return;
+    setLoading(true);
+    void loadView();
     let day = poolDay();
     let timer: number;
     const checkDay = () => {
@@ -174,7 +143,8 @@ export function TopicsPage() {
       if (day !== poolDay()) {
         day = poolDay();
         setTopics([]);
-        void loadAll();
+        setLoading(true);
+        void loadView();
       }
       timer = window.setTimeout(checkDay, nextPoolReset() + 25);
     };
@@ -185,7 +155,7 @@ export function TopicsPage() {
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', checkDay);
     };
-  }, [loadAll]);
+  }, [activeView, loadView]);
 
   const openView = useCallback(
     (next: TopicsView) => {
@@ -196,7 +166,6 @@ export function TopicsPage() {
         setSelectedForMerge([]);
         return;
       }
-      if (next === 'recommended') setDeskFilter('writable');
       setSearchParams({ view: next });
     },
     [setSearchParams],
@@ -217,36 +186,6 @@ export function TopicsPage() {
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [heroText, activeView]);
-
-
-  const rankedTopics = useMemo(
-    () => topics.filter((topic) => topic.aihot_rank != null),
-    [topics],
-  );
-
-  const filterCounts = useMemo(() => {
-    const counts: Record<TopicDeskFilter, number> = {
-      writable: rankedTopics.length,
-      starred: 0,
-      drafted: 0,
-      ignored: 0,
-      all: topics.length,
-    };
-    for (const item of topics) {
-      if (item.status === 'starred') counts.starred += 1;
-      if (item.status === 'drafted') counts.drafted += 1;
-      if (item.status === 'ignored') counts.ignored += 1;
-    }
-    return counts;
-  }, [topics, rankedTopics]);
-
-  const filteredTopics = useMemo(() => {
-    if (deskFilter === 'writable') {
-      return rankedTopics;
-    }
-    const matched = topics.filter((item) => matchesDeskFilter(item, deskFilter));
-    return matched;
-  }, [topics, deskFilter, rankedTopics]);
 
   const selectedTopicPair = useMemo<[TopicBriefing, TopicBriefing] | null>(() => {
     if (selectedForMerge.length !== 2) return null;
@@ -303,27 +242,15 @@ export function TopicsPage() {
   };
 
   const handleRefreshRanking = async () => {
-    setSyncingCluster(true);
+    setRefreshing(true);
     try {
       invalidateCache('topics:');
       invalidateCache('sources:');
       invalidateCache('studio:');
-      const count = await loadAll({ background: true, refresh: true });
-      if (count === undefined) return;
-      setDeskFilter('writable');
-      setFeedback({
-        variant: 'success',
-        title: '今日选题已更新',
-        message: count ? `已按 AIHOT 榜单顺序展示 ${count} 条选题。` : '暂无榜单，请检查热点榜订阅源是否启用。',
-      });
-    } catch (err) {
-      setFeedback({
-        variant: 'error',
-        title: '同步更新失败',
-        message: err instanceof Error ? err.message : '更新选题过程中出现异常，请稍后重试',
-      });
+      setFeedback(null);
+      await loadView(true);
     } finally {
-      setSyncingCluster(false);
+      setRefreshing(false);
     }
   };
 
@@ -375,7 +302,7 @@ export function TopicsPage() {
       setMergeMode(false);
       invalidateCache('topics:');
       invalidateCache('studio:');
-      await loadAll({ background: true });
+      await loadView();
       setFeedback({
         variant: 'success',
         title: '选题已合并',
@@ -393,19 +320,16 @@ export function TopicsPage() {
       invalidateCache('topics:');
       invalidateCache('studio:');
       setManualModalOpen(false);
-      setTopics((prev) => [res.data, ...prev]);
 
       if (goStudio) {
         navigate(`/studio?topicId=${res.data.id}`);
         return;
       }
 
-      setSearchParams({ view: 'recommended' });
-      setDeskFilter('all');
       setFeedback({
         variant: 'success',
-        title: '新选题已加入清单',
-        message: `「${res.data.title}」已加入全部选题。`,
+        title: '选题已保存',
+        message: `「${res.data.title}」可在写作工作台中选择。`,
       });
     } finally {
       setManualSubmittingMode(null);
@@ -415,8 +339,6 @@ export function TopicsPage() {
   const handleGoStudio = (topicId: number) => {
     navigate(`/studio?topicId=${topicId}`);
   };
-
-  const filterOptions = getDeskFilterOptions();
 
   const feedbackNode = feedback ? (
     <NoticeBanner
@@ -583,7 +505,7 @@ export function TopicsPage() {
           {draftHintNode ? <div className="flex justify-center">{draftHintNode}</div> : null}
         </section>
       ) : (
-        /* 第二级 A：今日推荐选题浏览与筛选区 */
+        /* 第二级 A：今日推荐选题 */
         <section className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5e3de] pb-4">
             <div className="flex items-center gap-3">
@@ -592,55 +514,40 @@ export function TopicsPage() {
                 <h1 className="text-[20px] font-medium leading-[1.35] text-[#27251e]">
                   今日推荐选题
                 </h1>
-                <p className="text-[12px] font-normal text-[#92918b]">{formatChineseToday()} · 按 AIHOT 热点榜前四名排列</p>
+                <p className="text-[12px] font-normal text-[#92918b]">{formatChineseToday()} · AIHOT 热点榜</p>
               </div>
             </div>
 
-            {draftHintNode ? <div className="min-w-0 max-w-md">{draftHintNode}</div> : null}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                title="更新选题"
+                aria-label="更新选题"
+                disabled={loading || refreshing || merging}
+                onClick={() => void handleRefreshRanking()}
+                className="rounded-lg p-2 text-[#72706b] hover:bg-[#ece8df] hover:text-[#016a71] disabled:opacity-50"
+              >
+                <RefreshCw className={refreshing ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+              </button>
+              {topics.length > 1 && (
+                <button
+                  type="button"
+                  title="合并选题"
+                  aria-label="合并选题"
+                  aria-pressed={mergeMode}
+                  disabled={loading || refreshing || merging}
+                  onClick={handleToggleMergeMode}
+                  className="rounded-lg p-2 text-[#72706b] hover:bg-[#ece8df] hover:text-[#016a71] aria-pressed:bg-[#ece8df] aria-pressed:text-[#016a71]"
+                >
+                  <GitMerge className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
 
           {feedbackNode}
 
           <div className="space-y-4">
-            <div className="flex flex-col gap-3 border-b border-[#e5e3de] pb-2 sm:flex-row sm:items-end sm:justify-between">
-              <UnderlineTabs
-                size="sm"
-                value={deskFilter}
-                onChange={(next) => setDeskFilter(next as TopicDeskFilter)}
-                items={filterOptions.map((opt) => ({
-                  value: opt.value,
-                  label: opt.label,
-                  count: filterCounts[opt.value],
-                }))}
-              />
-
-              <div className="flex flex-wrap items-center gap-2 pb-1">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  loading={syncingCluster}
-                  onClick={() => void handleRefreshRanking()}
-                >
-                  更新选题
-                </Button>
-
-                <ActionMenu
-                  size="sm"
-                  ariaLabel="选题更多操作"
-                  items={[
-                    {
-                      label: mergeMode ? '退出合并模式' : '合并多条选题',
-                      onClick: handleToggleMergeMode,
-                    },
-                    {
-                      label: '详细录入选题',
-                      onClick: () => setManualModalOpen(true),
-                    },
-                  ]}
-                />
-              </div>
-            </div>
-
             {/* 合并模式浮动提示条（仅开启合并模式时出现） */}
             {mergeMode ? (
               <Card padding="sm" className="border-[#d1d1cd] bg-[#f4f1ea]">
@@ -683,33 +590,14 @@ export function TopicsPage() {
                   正在整理今日选题…
                 </div>
               </Card>
-            ) : filteredTopics.length === 0 ? (
+            ) : topics.length === 0 ? (
               <EmptyState
-                title={deskFilter === 'writable' ? '暂无 AIHOT 前四名选题' : '当前分类下暂无选题'}
-                description={
-                  deskFilter === 'writable'
-                    ? '点击「更新选题」同步 AIHOT 热点榜，或在信息源管理中启用该订阅源。'
-                    : '可以切回「热点前四」或「全部」查看其他选题。'
-                }
-                action={
-                  deskFilter === 'writable' ? (
-                    <Button
-                      variant="primary"
-                      loading={syncingCluster}
-                      onClick={() => void handleRefreshRanking()}
-                    >
-                      更新选题
-                    </Button>
-                  ) : (
-                    <Button variant="outline" onClick={() => setDeskFilter('all')}>
-                      查看全部选题
-                    </Button>
-                  )
-                }
+                title="暂无推荐选题"
+                description="点击右上角的刷新按钮同步 AIHOT 热点榜，或在「订阅与素材」中启用热点榜。"
               />
             ) : (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {filteredTopics.map((topic) => {
+                {topics.map((topic) => {
                   const isSelected = selectedForMerge.includes(topic.id);
                   const mergeDisabled =
                     (!isSelected && selectedForMerge.length >= 2) || topic.status === 'ignored';
