@@ -162,10 +162,14 @@ class OpenAICompatibleImageClient:
             ) from exc
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
-            raise HTTPException(
-                status_code=502,
-                detail=f"生图接口返回异常（HTTP {status}），请检查生图 API 的密钥、地址和模型名。",
-            ) from exc
+            hint = {
+                401: "鉴权失败，请检查生图 API Key。",
+                402: "额度不足，请检查生图账户余额。",
+                403: "请确认密钥有权使用该生图模型。",
+                404: "请核对接口地址和模型名，需支持 /images/generations。",
+                429: "请求受限，请检查额度或稍后再试。",
+            }.get(status, "请检查生图 API 的密钥、地址和模型名。")
+            raise HTTPException(502, f"生图接口返回 HTTP {status}。{hint}") from exc
         except httpx.RequestError as exc:
             raise HTTPException(
                 status_code=502,

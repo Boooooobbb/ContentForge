@@ -171,8 +171,10 @@ def test_tests_before_saving_and_article_asset(client: TestClient, monkeypatch: 
     image_id = client.get("/api/v1/articles").json()["data"]["items"][0]["id"]
     gallery = f"/api/v1/studio/articles/{image_id}/images"
     before = client.get(gallery).json()
-    fail = client.post(f"{URL}/writing/test", json=TEXT)
-    assert fail.status_code == 502 and "401" in fail.text and TEXT["api_key"] not in fail.text
+    for kind in ("writing", "image"):
+        fail = client.post(f"{URL}/{kind}/test", json=TEXT)
+        assert fail.status_code == 502 and "401" in fail.text and "鉴权失败" in fail.text
+        assert TEXT["api_key"] not in fail.text
     bad = client.post(f"{URL}/image/test", json={**IMAGE, "model": "invalid"})
     assert bad.status_code == 502
     preview = client.post(f"{URL}/image/test", json=IMAGE)
@@ -192,4 +194,4 @@ def test_tests_before_saving_and_article_asset(client: TestClient, monkeypatch: 
     asset = client.get(result["image_url"])
     assert asset.headers["content-type"] == "image/png"
     assert asset.content.startswith(b"\x89PNG")
-    assert len(calls) == 4
+    assert len(calls) == 5

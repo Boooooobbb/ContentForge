@@ -52,9 +52,22 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
         const image = new Image();
         image.referrerPolicy = 'no-referrer';
         image.src = result.image_url;
-        await image.decode().catch(() => {
-          throw new Error('接口已响应，但图片无法加载，请检查返回的图片地址或格式。');
-        });
+        let timer: number | undefined;
+        try {
+          await Promise.race([
+            image.decode().catch(() => {
+              throw new Error('接口已响应，但图片无法加载，请检查图片地址或格式。');
+            }),
+            new Promise<never>((_, reject) => {
+              timer = window.setTimeout(() => {
+                reject(new Error('接口已响应，但加载测试图超时。请检查图片链接是否可访问。'));
+                image.removeAttribute('src');
+              }, 15000);
+            }),
+          ]);
+        } finally {
+          window.clearTimeout(timer);
+        }
       }
       show({ preview: result.image_url });
     } catch (err) {
