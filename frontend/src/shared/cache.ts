@@ -1,3 +1,14 @@
+const DAY_MS = 86_400_000;
+const BEIJING_OFFSET = 8 * 3_600_000;
+
+export function poolDay(time = Date.now()): number {
+  return Math.floor((time + BEIJING_OFFSET) / DAY_MS);
+}
+
+export function nextPoolReset(time = Date.now()): number {
+  return (poolDay(time) + 1) * DAY_MS - BEIJING_OFFSET - time;
+}
+
 interface CacheEntry<T> {
   data: T;
   updatedAt: number;
@@ -13,7 +24,7 @@ export function getCached<T>(
 ): T | null {
   const entry = MEMORY_CACHE.get(key);
   if (!entry) return null;
-  if (Date.now() - entry.updatedAt > maxAgeMs) {
+  if (poolDay(entry.updatedAt) !== poolDay() || Date.now() - entry.updatedAt > maxAgeMs) {
     MEMORY_CACHE.delete(key);
     return null;
   }

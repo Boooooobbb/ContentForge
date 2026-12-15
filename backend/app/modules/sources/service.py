@@ -19,12 +19,15 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.material_retention import MARKER, feed_key
 from app.core.models import (
     Material,
+    RuntimeKV,
     Source,
     Template,
     TopicBriefing,
     TopicMaterialLink,
+    pool_start,
     today_str,
 )
 from app.core.responses import SourceType
@@ -250,14 +253,14 @@ def _get_source_material_counts(db: Session) -> dict[int, int]:
     """Batch-aggregate material counts per source_id in a single SQL query (zero N+1)."""
     rows = db.execute(
         select(Material.source_id, func.count(Material.id))
-        .where(Material.source_id.is_not(None))
+        .where(Material.source_id.is_not(None), Material.fetched_at >= pool_start())
         .group_by(Material.source_id)
     ).all()
     return {int(src_id): int(cnt) for src_id, cnt in rows if src_id is not None}
 
 
 def _get_single_source_material_count(db: Session, source_id: int) -> int:
-    count = db.scalar(select(func.count(Material.id)).where(Material.source_id == source_id))
+    count = db.scalar(select(func.count(Material.id)).where(Material.source_id == source_id, Material.fetched_at >= pool_start()))
     return int(count or 0)
 
 
@@ -287,7 +290,7 @@ def _find_duplicate_match(
 
         clean_url = (url or "").strip()
         existing_by_url = db.scalar(
-            select(Material).where(or_(Material.url_hash == url_hash, Material.url == clean_url))
+            select(Material).where(Material.fetched_at >= pool_start(), or_(Material.url_hash == url_hash, Material.url == clean_url))
         )
         if existing_by_url is not None:
             return existing_by_url, "url", None, existing_by_url.title
@@ -539,9 +542,23 @@ def _ingest_source_fetch_result(
     dedup_details: list[dict[str, Any]] = []
 
     if raw_items:
+        start = pool_start(now)
+        marker = db.get(RuntimeKV, MARKER)
+        recent_keys = set(marker.value.get("recent", [])) if marker else set()
+        current_items = []
+        for item in raw_items:
+            published = _as_utc(item.get("published_at"))
+            if published is not None:
+                if not start <= published < start + timedelta(days=1):
+                    continue
+            elif feed_key(item.get("url") or "", item.get("title") or "") in recent_keys:
+                continue
+            current_items.append(item)
+        raw_items = current_items
         recent_materials = list(
             db.scalars(
                 select(Material)
+                .where(Material.fetched_at >= start)
                 .order_by(Material.fetched_at.desc(), Material.id.desc())
                 .limit(RECENT_DEDUP_WINDOW)
             ).all()
@@ -867,7 +884,8 @@ def get_health_summary(db: Session) -> dict[str, Any]:
     rss_sources = list(
         db.scalars(select(Source).where(Source.source_type == "rss")).all()
     )
-    total_materials = int(db.scalar(select(func.count(Material.id))) or 0)
+    total_materials = int(db.scalar(select(func.count(Material.id)).where(Material.fetched_at >= pool_start())) or 0)
+    cleanup = db.get(RuntimeKV, MARKER)
     state = state_store.load_state(db=db)
     health_map = state["source_health"]
 
@@ -887,6 +905,9 @@ def get_health_summary(db: Session) -> dict[str, Any]:
     return {
         "total_rss": len(rss_sources),
         "total_materials": total_materials,
+        "pool_day": today_str(),
+        "cleanup_day": cleanup.value.get("day") if cleanup else None,
+        "expired_deleted": cleanup.value.get("deleted", 0) if cleanup else 0,
         "healthy_count": healthy_count,
         "failing_count": failing_count,
         "untested_count": untested_count,
@@ -1053,8 +1074,10 @@ def list_materials(
 ) -> list[dict[str, Any]]:
     has_tag_filter = bool(tag and tag.strip())
     has_q_filter = bool(q and q.strip())
-    dialect_name = db.bind.dialect.name if db.bind is not None else "sqlite"
-    pushdown_hours = hours is not None and dialect_name != "sqlite"
+    now = _utcnow()
+    cutoff = pool_start(now)
+    if hours is not None:
+        cutoff = max(cutoff, now - timedelta(hours=hours))
 
     if not include_content and not has_tag_filter and not has_q_filter:
         proj_stmt = select(
@@ -1074,21 +1097,12 @@ def list_materials(
             proj_stmt = proj_stmt.where(Material.source_id == source_id)
         if only_manual:
             proj_stmt = proj_stmt.where(Material.is_manual.is_(True))
-        if pushdown_hours and hours is not None:
-            cutoff = _utcnow() - timedelta(hours=hours)
-            proj_stmt = proj_stmt.where(Material.fetched_at >= cutoff)
-        proj_stmt = proj_stmt.order_by(Material.fetched_at.desc(), Material.id.desc())
-        if hours is None or pushdown_hours:
-            proj_stmt = proj_stmt.limit(limit)
-
+        proj_stmt = (
+            proj_stmt.where(Material.fetched_at >= cutoff)
+            .order_by(Material.fetched_at.desc(), Material.id.desc())
+            .limit(limit)
+        )
         proj_rows = list(db.execute(proj_stmt).all())
-        if hours is not None and not pushdown_hours:
-            cutoff = _utcnow() - timedelta(hours=hours)
-            proj_rows = [
-                row
-                for row in proj_rows
-                if (_as_utc(row.fetched_at) or _utcnow()) >= cutoff
-            ][:limit]
         return [_serialize_material_row(row) for row in proj_rows]
 
     stmt = select(Material)
@@ -1096,16 +1110,10 @@ def list_materials(
         stmt = stmt.where(Material.source_id == source_id)
     if only_manual:
         stmt = stmt.where(Material.is_manual.is_(True))
-    if pushdown_hours and hours is not None:
-        cutoff = _utcnow() - timedelta(hours=hours)
-        stmt = stmt.where(Material.fetched_at >= cutoff)
-
-    stmt = stmt.order_by(Material.fetched_at.desc(), Material.id.desc())
+    stmt = stmt.where(Material.fetched_at >= cutoff).order_by(
+        Material.fetched_at.desc(), Material.id.desc()
+    )
     rows = list(db.scalars(stmt).all())
-
-    if hours is not None and not pushdown_hours:
-        cutoff = _utcnow() - timedelta(hours=hours)
-        rows = [row for row in rows if (_as_utc(row.fetched_at) or _utcnow()) >= cutoff]
 
     if tag and tag.strip():
         target_tag = tag.strip().lower()
@@ -1214,6 +1222,7 @@ async def create_manual_material(db: Session, payload: ManualMaterialCreate) -> 
     recent_materials = list(
         db.scalars(
             select(Material)
+            .where(Material.fetched_at >= pool_start())
             .order_by(Material.fetched_at.desc(), Material.id.desc())
             .limit(RECENT_DEDUP_WINDOW)
         ).all()

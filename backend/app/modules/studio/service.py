@@ -36,6 +36,7 @@ from app.core.models import (
     Template,
     TopicBriefing,
     TopicMaterialLink,
+    pool_start,
     utcnow,
 )
 from app.core.prompts import PROMPT_PRESETS_META
@@ -586,6 +587,7 @@ def get_studio_context(
         recent_materials = list(
             db.scalars(
                 select(Material)
+                .where(Material.fetched_at >= pool_start())
                 .order_by(Material.fetched_at.desc(), Material.id.desc())
                 .limit(20)
             ).all()
@@ -610,6 +612,7 @@ def get_studio_context(
                     Material.is_manual,
                     func.length(Material.content).label("content_length"),
                 )
+                .where(Material.fetched_at >= pool_start())
                 .order_by(Material.fetched_at.desc(), Material.id.desc())
                 .limit(20)
             ).all()
@@ -792,7 +795,7 @@ async def regenerate_article_draft(
     if not materials:
         materials = list(
             db.scalars(
-                select(Material).order_by(Material.fetched_at.desc(), Material.id.desc()).limit(3)
+                select(Material).where(Material.fetched_at >= pool_start()).order_by(Material.fetched_at.desc(), Material.id.desc()).limit(3)
             ).all()
         )
     if not materials:

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getCached, invalidateCache, setCached } from '@/shared/cache';
+import { getCached, invalidateCache, setCached, poolDay, nextPoolReset } from '@/shared/cache';
 import { Pencil, RefreshCw, Search, Trash2 } from 'lucide-react';
 import {
   ActionMenu,
@@ -117,6 +117,9 @@ export function SourcesPage() {
   // Tab 2: 原始素材池 + 多维筛选
   const [materials, setMaterials] = useState<Material[]>(() => cachedMaterials?.materials ?? []);
   const [knownTags, setKnownTags] = useState<string[]>(() => cachedMaterials?.knownTags ?? []);
+  const knownTagsRef = useRef(knownTags);
+  const dayRef = useRef(poolDay());
+  const requestRef = useRef(0);
   const [loadingMaterials, setLoadingMaterials] = useState(false);
   const [materialSearch, setMaterialSearch] = useState('');
   const [materialSourceFilterId, setMaterialSourceFilterId] = useState<string>('all');
@@ -163,6 +166,7 @@ export function SourcesPage() {
   const materialsLoadedOnceRef = useRef(false);
 
   const loadBaseData = useCallback(async (opts?: { background?: boolean }) => {
+    const day = poolDay();
     const hasCache = Boolean(getCached<SourcesBaseCache>(SOURCES_BASE_CACHE_KEY));
     if (!opts?.background && !hasCache) {
       setLoadingSources(true);
@@ -174,6 +178,7 @@ export function SourcesPage() {
         getSchedulerStatus(),
         getHealthSummary(),
       ]);
+      if (day !== poolDay()) return;
       setAllSources(sourcesRes.data);
       if (sourceFilterKeyRef.current === 'all|all||id') {
         setSources(sourcesRes.data);
@@ -200,6 +205,7 @@ export function SourcesPage() {
   }, []);
 
   const loadFilteredSources = useCallback(async () => {
+    const day = poolDay();
     setLoadingSources(true);
     try {
       const isActiveParam: boolean | 'all' =
@@ -210,6 +216,7 @@ export function SourcesPage() {
         q: sourceSearch,
         sortBy: sourceSortBy,
       });
+      if (day !== poolDay()) return;
       setSources(res.data);
     } catch (err) {
       setFeedback({
@@ -239,6 +246,8 @@ export function SourcesPage() {
 
   const loadMaterials = useCallback(
     async (opts?: { background?: boolean }) => {
+      const day = poolDay();
+      const request = ++requestRef.current;
       const filterKey = `${materialSourceFilterId}|${materialSearch}|${materialTagFilter}|${String(materialHoursFilter)}`;
       const isDefault = filterKey === 'all|||null';
       const hasCache = isDefault && Boolean(getCached<SourcesMaterialsCache>(SOURCES_MATERIALS_CACHE_KEY));
@@ -254,15 +263,17 @@ export function SourcesPage() {
           onlyManual: materialSourceFilterId === 'manual',
           includeContent: false,
         });
+        if (request !== requestRef.current || day !== poolDay()) return;
         setMaterials(res.data);
 
-        const nextTagsSet = new Set<string>(knownTags);
+        const nextTagsSet = new Set<string>(isDefault ? [] : knownTagsRef.current);
         for (const item of res.data) {
           for (const tag of item.tags) {
             if (tag.trim()) nextTagsSet.add(tag.trim());
           }
         }
         const nextTags = Array.from(nextTagsSet);
+        knownTagsRef.current = nextTags;
         setKnownTags(nextTags);
 
         if (isDefault) {
@@ -272,13 +283,14 @@ export function SourcesPage() {
           });
         }
       } catch (err) {
+        if (request !== requestRef.current || day !== poolDay()) return;
         setFeedback({
           variant: 'error',
           title: '加载原始素材池失败',
           message: err instanceof Error ? err.message : '请检查本地服务状态',
         });
       } finally {
-        setLoadingMaterials(false);
+        if (request === requestRef.current) setLoadingMaterials(false);
       }
     },
     [
@@ -287,7 +299,6 @@ export function SourcesPage() {
       materialTagFilter,
       materialHoursFilter,
       materialSourceFilterId,
-      knownTags,
     ],
   );
 
@@ -335,6 +346,40 @@ export function SourcesPage() {
     materialHoursFilter,
     loadMaterials,
   ]);
+
+  useEffect(() => {
+    let timer: number;
+    const checkDay = () => {
+      window.clearTimeout(timer);
+      const day = poolDay();
+      if (day !== dayRef.current) {
+        dayRef.current = day;
+        requestRef.current++;
+        setLoadingMaterials(false);
+        invalidateCache('sources:');
+        setMaterials([]);
+        setKnownTags([]);
+        knownTagsRef.current = [];
+        setMaterialTagFilter('');
+        setHealthSummary(null);
+        setFetchSummary(null);
+        setSources(prev => prev.map(source => ({ ...source, material_count: 0 })));
+        setAllSources(prev => prev.map(source => ({ ...source, material_count: 0 })));
+        void loadBaseData({ background: true });
+        if (sourceFilterKeyRef.current !== 'all|all||id') void loadFilteredSources();
+        if (activeTab === 'materials') void loadMaterials();
+      }
+      timer = window.setTimeout(checkDay, nextPoolReset() + 25);
+    };
+    checkDay();
+    document.addEventListener('visibilitychange', checkDay);
+    window.addEventListener('pageshow', checkDay);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', checkDay);
+      window.removeEventListener('pageshow', checkDay);
+    };
+  }, [activeTab, loadBaseData, loadFilteredSources, loadMaterials]);
 
   const refreshAllData = useCallback(async () => {
     invalidateCache('sources:');
@@ -397,10 +442,7 @@ export function SourcesPage() {
     ).length;
     const fallbackUntested = Math.max(rssSources.length - fallbackHealthy - fallbackFailing, 0);
 
-    const totalMaterialsCount =
-      materials.length > 0 && !materialSearch.trim() && materialSourceFilterId === 'all' && !materialTagFilter && materialHoursFilter === null
-        ? materials.length
-        : (healthSummary?.total_materials ?? materials.length);
+    const totalMaterialsCount = healthSummary?.total_materials ?? materials.length;
 
     return {
       totalSources: base.length,
@@ -897,7 +939,7 @@ export function SourcesPage() {
           onChange={(next) => setActiveTab(next as ActiveTab)}
           items={[
             { value: 'sources', label: '订阅源', count: stats.totalSources },
-            { value: 'materials', label: '素材池', count: stats.totalMaterials },
+            { value: 'materials', label: '今日素材池', count: stats.totalMaterials },
           ]}
         />
 

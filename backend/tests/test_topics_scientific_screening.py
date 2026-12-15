@@ -273,7 +273,7 @@ def test_novelty_sort_respects_lookback_and_breaks_ties_by_composite_then_id(
 def test_empty_body_cluster_reports_funnel_and_merges_today_matches(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    now = utcnow()
+    now = utcnow().replace(hour=6)
     day = now.date().isoformat()
     monkeypatch.setattr(service, "utcnow", lambda: now)
     title = "Vector database launch benchmark"
@@ -408,7 +408,7 @@ def test_empty_body_cluster_reports_funnel_and_merges_today_matches(
     assert report == {
         "ran_at": now.isoformat(),
         "preset": "deep",
-        "scanned": 15,
+        "scanned": 7,
         "in_window": 7,
         "filtered_low_quality": 1,
         "filtered_muted": 1,

@@ -79,7 +79,9 @@ export function MaterialPoolTab({
 
   return (
     <div className="space-y-4">
-      {/* 单行简洁筛选条 */}
+      <p className="text-[13px] text-[#72706b]">
+        每天北京时间 00:00 清空素材池。未引用的往日素材会永久删除，选题和稿件已引用的素材仍可在原文中查看。
+      </p>
       <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
         <div className="relative min-w-[200px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#92918b]" />
@@ -160,8 +162,8 @@ export function MaterialPoolTab({
         </Card>
       ) : materials.length === 0 ? (
         <EmptyState
-          title="当前筛选条件下暂无原始素材"
-          description="可以放宽时间窗口或标签筛选、触发 RSS 抓取，或手动录入素材。"
+          title={hasActiveFilters ? "没有符合筛选条件的今日素材" : "今天还没有素材"}
+          description="可立即抓取订阅源，或手动录入今天的素材。"
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               {hasActiveFilters ? (

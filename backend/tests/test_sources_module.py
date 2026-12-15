@@ -669,7 +669,7 @@ def test_material_edit_enrich_filters_delete_and_to_topic(
         source_name="手动录入",
         tags=["TagSearchMagic"],
         published_at=now - timedelta(hours=1),
-        fetched_at=now - timedelta(hours=1),
+        fetched_at=now,
         url_hash=service.compute_url_hash("https://example.org/short-article"),
         title_fingerprint=service.compute_title_fingerprint("短摘要素材待补全"),
         is_manual=True,

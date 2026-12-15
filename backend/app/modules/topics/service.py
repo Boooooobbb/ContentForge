@@ -24,6 +24,7 @@ from app.core.models import (
     Template,
     TopicBriefing,
     TopicMaterialLink,
+    pool_start,
     today_str,
     utcnow,
 )
@@ -554,7 +555,7 @@ async def cluster_recent_materials(
     db: Session, *, force_recluster: bool = True
 ) -> list[dict[str, Any]]:
     now = utcnow()
-    today = now.date().isoformat()
+    today = today_str(now)
     if not force_recluster:
         existing_topics = _topics_for_day(db, today)
         if existing_topics:
@@ -568,6 +569,7 @@ async def cluster_recent_materials(
         for material, weight in db.execute(
             select(Material, Source.weight)
             .outerjoin(Source, Source.id == Material.source_id)
+            .where(Material.fetched_at >= pool_start(now))
             .order_by(Material.fetched_at.desc(), Material.id.desc())
             .limit(150)
         )

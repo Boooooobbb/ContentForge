@@ -59,7 +59,7 @@ def create_source(
 
 @router.get("/health-summary")
 def get_health_summary(db: DbSession) -> dict[str, Any]:
-    """Return RSS source health overview and recent fetch history logs."""
+    """Daily cron wake-up and source health. get_db runs retention before this read."""
     return ok(service.get_health_summary(db))
 
 

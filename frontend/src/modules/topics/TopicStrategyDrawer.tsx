@@ -25,7 +25,7 @@ export interface TopicStrategyDrawerProps {
   onResetBalanced: () => Promise<void>;
 }
 
-const WINDOW_HOUR_OPTIONS = [12, 24, 48, 72] as const;
+const WINDOW_HOUR_OPTIONS = [6, 12, 24] as const;
 
 const WEIGHT_DIMENSIONS: Array<{
   key: keyof TopicScreeningWeights;
@@ -391,8 +391,8 @@ export function TopicStrategyDrawer({
                       </span>
                       <span className="text-[11px] tabular-nums text-[#92918b]">
                         {isCustomWindow
-                          ? `当前 ${windowHours} 小时`
-                          : `仅纳入近 ${windowHours} 小时素材`}
+                          ? `仅使用今天入库的素材`
+                          : `仅纳入今天近 ${windowHours} 小时的素材`}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -404,7 +404,7 @@ export function TopicStrategyDrawer({
                           onClick={() => setWindowHours(hours)}
                           className="px-3 py-1 text-[12px]"
                         >
-                          {hours} 小时
+                          {hours === 24 ? "今日全部" : hours + " 小时"}
                         </PillChip>
                       ))}
                     </div>

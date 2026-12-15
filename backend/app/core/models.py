@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
@@ -16,9 +16,17 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def today_str() -> str:
-    """Return current UTC date formatted as YYYY-MM-DD."""
-    return utcnow().strftime("%Y-%m-%d")
+BEIJING = timezone(timedelta(hours=8))
+
+
+def today_str(now: datetime | None = None) -> str:
+    return (now or utcnow()).astimezone(BEIJING).date().isoformat()
+
+
+def pool_start(now: datetime | None = None) -> datetime:
+    """Beijing midnight as an aware UTC timestamp, including for SQLite comparisons."""
+    local = (now or utcnow()).astimezone(BEIJING)
+    return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
 
 
 class Source(Base):

@@ -110,12 +110,23 @@ def ensure_initialized() -> None:
         _initialized = True
 
 
+_last_cleanup_day = ""
+
+
 def get_db() -> Generator[Session, None, None]:
     """FastAPI dependency yielding a transactional SQLAlchemy Session."""
     if not _initialized:
         ensure_initialized()
+    from app.core.material_retention import clean_materials
+    from app.core.models import today_str, utcnow
+
+    global _last_cleanup_day
     db = SessionLocal()
     try:
+        now = utcnow()
+        if _last_cleanup_day != today_str(now):
+            clean_materials(db, now)
+            _last_cleanup_day = today_str(now)
         yield db
     finally:
         db.close()

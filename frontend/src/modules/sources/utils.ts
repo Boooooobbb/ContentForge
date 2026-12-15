@@ -59,10 +59,11 @@ export const RECOMMENDED_RSS_PRESETS: RecommendedFeedPreset[] = [
 ];
 
 export const TIME_WINDOW_OPTIONS: Array<{ label: string; hours: number | null; hint?: string }> = [
-  { label: '全部时间', hours: null },
-  { label: '近 24 小时', hours: 24 },
-  { label: '近 48 小时（聚类窗口）', hours: 48, hint: '对齐模块 2 AI 聚类范围' },
-  { label: '近 7 天', hours: 168 },
+  { label: '今日全部', hours: null },
+  { label: '今日近 1 小时', hours: 1 },
+  { label: '今日近 3 小时', hours: 3 },
+  { label: '今日近 6 小时', hours: 6 },
+  { label: '今日近 12 小时', hours: 12 },
 ];
 
 export const SCHEDULER_TICK_OPTIONS: Array<{ seconds: number; label: string }> = [

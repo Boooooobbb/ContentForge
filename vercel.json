@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "fluid": true,
+  "crons": [
+    { "path": "/api/v1/sources/health-summary", "schedule": "0 16 * * *" }
+  ],
   "services": {
     "frontend": {
       "root": "frontend",

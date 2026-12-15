@@ -16,6 +16,7 @@ from app.core.models import (
     Template,
     TopicBriefing,
     TopicMaterialLink,
+    today_str,
 )
 from app.core.responses import (
     ArticleStatus,
@@ -42,7 +43,7 @@ def seed_database(db: Session) -> bool:
         return False
 
     now = datetime.now(UTC)
-    today = now.strftime("%Y-%m-%d")
+    today = today_str(now)
     ip_name = settings.DEFAULT_IP_NAME
 
     # 1. Seed 5 Templates: 4 canonical active skeletons + 1 draft_pending extracted template
@@ -436,7 +437,7 @@ def seed_database(db: Session) -> bool:
             source_name=item["source"].name,
             tags=list(item["tags"]),
             published_at=pub_time,
-            fetched_at=pub_time + timedelta(minutes=15),
+            fetched_at=now,
             url_hash=_hash_url(item["url"]),
             title_fingerprint=_title_fingerprint(item["title"]),
             is_manual=bool(item["is_manual"]),
