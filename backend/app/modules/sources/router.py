@@ -5,13 +5,13 @@ from __future__ import annotations
 import hmac
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.responses import ok
-from app.modules.sources import service
+from app.modules.sources import service, stories
 from app.modules.sources.scheduler import sources_scheduler
 from app.modules.sources.schemas import (
     ManualMaterialCreate,
@@ -156,6 +156,23 @@ def list_materials(
             include_content=include_content,
         )
     )
+
+
+@router.get("/materials/{material_id}/story")
+async def get_story(material_id: int, db: DbSession) -> dict[str, Any]:
+    return ok(await stories.story(db, material_id))
+
+
+@router.get("/reports/{key}")
+async def get_report(key: str) -> dict[str, Any]:
+    return ok(await stories.brief(key))
+
+
+@router.post("/materials/{material_id}/reports")
+async def choose_reports(
+    material_id: int, db: DbSession, keys: Annotated[list[str], Body(min_length=1, max_length=8)]
+) -> dict[str, Any]:
+    return ok(await stories.select_reports(db, material_id, keys))
 
 
 @router.get("/materials/{material_id}")

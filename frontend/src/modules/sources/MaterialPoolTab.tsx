@@ -1,3 +1,4 @@
+import { StoryButton } from '@/shared/StoryDialog';
 import { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import { ActionMenu, Button, Card, EmptyState } from '@/shared/components/ui';
@@ -242,7 +243,8 @@ export function MaterialPoolTab({
                             <span className="rounded-md bg-[#e2f0ee] px-2 py-0.5 font-semibold text-[#016a71]">
                               AIHOT 第 {item.aihot.rank} 名
                             </span>
-                            <span>{item.aihot.source_count} 个信源 · 最新进展 {item.aihot.latest}（北京时间）</span>
+                            <StoryButton material={item} disabled={rowBusy} />
+                            <span>榜单 · {item.aihot.source_count} 个信源 · 最新进展 {item.aihot.latest}（北京时间）</span>
                           </>
                         )}
                         <span className="font-medium text-[#72706b]">

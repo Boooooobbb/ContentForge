@@ -1,3 +1,4 @@
+import { StoryButton } from '@/shared/StoryDialog';
 import { useState } from 'react';
 import { Star } from 'lucide-react';
 import { ActionMenu, Badge, Button, Card } from '@/shared/components/ui';
@@ -210,8 +211,9 @@ export function TopicCard({
               >
                 {sourcesExpanded ? '收起来源' : `来源 (${sourceListCount})`}
               </button>
+              <StoryButton material={topic.materials.find(m => m.url?.startsWith('https://aihot.news/items/'))} topicId={topic.id} disabled={busy} />
               {topic.aihot_rank != null && (
-                <span>{topic.aihot_source_count} 个信源 · 最新进展 {topic.aihot_latest}（北京时间）</span>
+                <span>榜单 · {topic.aihot_source_count} 个信源 · 最新进展 {topic.aihot_latest}（北京时间）</span>
               )}
             </div>
 

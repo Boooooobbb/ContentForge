@@ -1,8 +1,9 @@
+import { StoryButton } from '@/shared/StoryDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { memoryId, publicationMessage, WritingMemory } from '@/shared/WritingMemory';
 import { PublishBackfillModal } from '@/modules/articles/components/PublishBackfillModal';
 import { backfillArticlePublish, type PublishBackfillPayload } from '@/modules/articles/api';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import { emitWeeklyTargetUpdated, fetchWeeklyTarget } from '@/shared/weeklyTarget';
 import {
@@ -139,6 +140,7 @@ export function StudioPage() {
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [memoryVersion, setMemoryVersion] = useState(0);
+  const incoming = useRef(useLocation().state as { topicId: number; reports: Material[] } | null);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const queryTopicId = parsePositiveInt(searchParams.get('topicId'));
@@ -318,8 +320,11 @@ export function StudioPage() {
       );
       setAllTopics(topicsData);
       setTopic(ctx.topic);
-      setAvailableMaterials(ctx.available_materials);
-      setSelectedMaterialIds(ctx.selected_material_ids);
+      const reports = !ctx.article && ctx.topic && ctx.topic.id === incoming.current?.topicId
+        ? incoming.current.reports : undefined;
+      const ids = reports?.map(m => m.id);
+      setAvailableMaterials(reports ? [...reports, ...ctx.available_materials.filter(m => !ids?.includes(m.id))] : ctx.available_materials);
+      setSelectedMaterialIds(ids ?? ctx.selected_material_ids);
       setActiveTemplates(strictlyActive);
       setRecommendedTemplateId(ctx.recommended_template_id);
       setImageConfig(imgCfg);
@@ -327,7 +332,7 @@ export function StudioPage() {
         resolveDefaultTemplateId(strictlyActive, ctx.article, ctx.recommended_template_id),
       );
       applyArticleToEditor(ctx.article);
-      setLeftTab(ctx.article ? 'sources' : 'setup');
+      setLeftTab(ctx.article || reports ? 'sources' : 'setup');
       setArticleImages(images);
     },
     [applyArticleToEditor],
@@ -586,6 +591,10 @@ export function StudioPage() {
   };
 
   const handleRegenerateArticle = async (nextTemplateId: number | null, instruction?: string) => {
+    if (!selectedMaterialIds.length) {
+      setFeedback({ variant: 'error', message: '请至少选择一条参考素材。' });
+      return;
+    }
     if (!article || actionsDisabled || !startArticleMutation()) return;
     const targetTemplate =
       activeTemplates.find((t) => t.id === nextTemplateId) ?? selectedTemplate;
@@ -1326,6 +1335,14 @@ export function StudioPage() {
                 />
               </div>
 
+              <StoryButton material={topic?.materials.find(m => m.url?.startsWith('https://aihot.news/items/'))}
+                disabled={actionsDisabled} onApply={reports => {
+                  const ids = reports.map(m => m.id);
+                  setAvailableMaterials(old => [...reports, ...old.filter(m => !ids.includes(m.id))]);
+                  setSelectedMaterialIds(ids);
+                  setLeftTab('sources');
+                  setFeedback({ variant: 'success', message: '已选用 ' + ids.length + ' 篇报道，下次生成时生效。' });
+                }} />
               {leftTab === 'sources' ? (
                 <div className="min-h-0 flex-1">
                   <SourceTracePane

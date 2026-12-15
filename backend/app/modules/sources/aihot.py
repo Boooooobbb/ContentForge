@@ -27,6 +27,11 @@ def parse_hot(body: str) -> list[dict[str, Any]]:
         if int(rank) != index or url in seen or not title.strip() or int(sources) < 1:
             raise ValueError("AIHOT 热点榜名次、链接或信源异常，未更新榜单。")
         seen.add(url)
+        end = matches[index].start() if index < len(matches) else len(body)
+        story = re.search(
+            r"来龙去脉[：:]\s*https://aihot\.news/api/v1/agent/stories/([a-f0-9-]{36})",
+            body[match.end():end],
+        )
         summary = f"{title.strip()}。报道信源包括{names.strip()}。最新进展时间为北京时间 {latest}。"
         items.append(
             {
@@ -35,6 +40,7 @@ def parse_hot(body: str) -> list[dict[str, Any]]:
                 "summary": summary,
                 "content": summary,
                 "rank": index,
+                "story_id": story[1] if story else None,
                 "source_count": int(sources),
                 "latest": latest,
             }

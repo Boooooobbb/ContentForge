@@ -455,6 +455,8 @@ async def _generate_variants(
     style_preset: str,
 ) -> list[dict[str, Any]]:
     client = get_llm_client()
+    if any("AIHOT 报道" in (m.tags or []) for m in materials):
+        topic = {**topic, "one_line_summary": "", "why_worth_writing": ""}
     generate_variants = getattr(client, "generate_draft_variants", None)
     args: dict[str, Any] = {
         "topic": topic,
@@ -684,6 +686,8 @@ async def generate_article_draft(
 
     if payload.material_ids:
         materials = _fetch_materials_ordered(db, payload.material_ids)
+        if len(materials) != len(set(payload.material_ids)):
+            raise HTTPException(409, "部分所选素材已失效，请刷新后重新选择信源。")
     else:
         materials = _get_topic_linked_materials(db, topic.id)
 
@@ -781,6 +785,8 @@ async def regenerate_article_draft(
     materials: list[Material] = []
     if payload.material_ids is not None and len(payload.material_ids) > 0:
         materials = _fetch_materials_ordered(db, payload.material_ids)
+        if len(materials) != len(set(payload.material_ids)):
+            raise HTTPException(409, "部分所选素材已失效，请刷新后重新选择信源。")
     else:
         cited_ids = [
             cite["material_id"]
