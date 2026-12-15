@@ -1,3 +1,4 @@
+import { dedupeInFlight, getCached, setCached } from '@/shared/cache';
 import { requestData } from '@/shared/api';
 import type {
   Article,
@@ -12,6 +13,23 @@ import type {
   WritingLengthPreset,
   WritingStylePreset,
 } from '@/shared/types';
+
+export interface ReportOriginal {
+  url: string;
+  alt: string;
+  source: string;
+  title: string;
+}
+
+export async function fetchReportOriginals(article: Article): Promise<ReportOriginal[]> {
+  const key = ['studio:originals', article.id, article.generation_count, article.selected_variant_id].join(':');
+  const cached = getCached<ReportOriginal[]>(key);
+  if (cached) return cached;
+  return dedupeInFlight(key, async () => {
+    const { data } = await requestData<ReportOriginal[]>('/studio/articles/' + article.id + '/report-images');
+    return setCached(key, data);
+  });
+}
 
 export interface GenerateImagePayload {
   article_id?: number | null;

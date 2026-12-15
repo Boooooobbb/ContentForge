@@ -85,6 +85,11 @@ def select_variant(
     return ok(service.select_article_variant(db, article_id, payload))
 
 
+@router.get("/articles/{article_id}/report-images")
+def list_report_images(article_id: int, db: DbSession) -> dict[str, Any]:
+    return ok(service.list_report_images(db, article_id))
+
+
 @router.get("/articles/{article_id}/annotations")
 def list_annotations(article_id: int, db: DbSession) -> dict[str, Any]:
     return ok(service.list_article_annotations(db, article_id))

@@ -63,7 +63,7 @@ export function loadStory(id: number, refresh = false): Promise<Story> {
 
 const briefCacheKey = (id: string) => 'aihot:report:' + id;
 const cachedBrief = (id: string) => getCached<ReportBrief>(briefCacheKey(id), 300_000);
-function loadBrief(id: string): Promise<ReportBrief> {
+export function loadBrief(id: string): Promise<ReportBrief> {
   const cached = cachedBrief(id);
   if (cached) return Promise.resolve(cached);
   const key = briefCacheKey(id);

@@ -10,7 +10,9 @@ import {
 } from '@/shared/types';
 import { findNearestTextRange, toStudioOffset, type CreateAnnotationPayload } from '../api';
 import { DraftVariantsBar } from './DraftVariantsBar';
-import { getMarkdownPreviewSelection, MarkdownPreview } from './MarkdownPreview';
+import type { Story } from '@/shared/StoryDialog';
+import { ReportImagePicker } from './ReportImagePicker';
+import { getMarkdownPreviewSelection, MarkdownPreview, type PreviewImage } from './MarkdownPreview';
 
 type EditorViewMode = 'edit' | 'split' | 'preview';
 
@@ -93,6 +95,8 @@ interface DraftEditorPaneProps {
   onQuickRewriteSelection: (selection: SelectionAnnotation) => Promise<boolean>;
   onAnnotationClick: (annotation: ArticleAnnotation) => void;
   onTitleChange: (next: string) => void;
+  checkedReports: Story['reports'];
+  onSave: () => Promise<boolean>;
   onMarkdownChange: (next: string) => void;
   onCursorChange?: (cursorPos: number) => void;
   onCitationClick: (refIndex: number) => void;
@@ -121,6 +125,8 @@ export function DraftEditorPane({
   onQuickRewriteSelection,
   onAnnotationClick,
   onTitleChange,
+  checkedReports,
+  onSave,
   onMarkdownChange,
   onCursorChange,
   onCitationClick,
@@ -130,6 +136,8 @@ export function DraftEditorPane({
     /^!\[[^\]]*\]\(\S+\)$/m.test(draftMarkdown) ? 'preview' : 'edit',
   );
   const [selectedExcerpt, setSelectedExcerpt] = useState<SelectedExcerpt | null>(null);
+  const [replacing, setReplacing] = useState<PreviewImage | null>(null);
+  const [imageEdit, setImageEdit] = useState<{ before: string; after: string; message: string } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const selectingPreview = useRef(false);
@@ -235,8 +243,37 @@ export function DraftEditorPane({
     setViewMode(mode);
   };
 
+  function updateImage(image: PreviewImage, url?: string) {
+    setReplacing(null);
+    const { offset, text } = image;
+    if (actionsDisabled || draftMarkdown.slice(offset, offset + text.length) !== text) return;
+    // Target this occurrence only, even when several images share the same URL.
+    let before = draftMarkdown.slice(0, offset);
+    let after = draftMarkdown.slice(offset + text.length);
+    if (!url) {
+      before = before.replace(/[ \t]+$/, '');
+      if (after.trim()) after = after.replace(/^(?:[ \t]*\r?\n){1,2}/, '');
+      else {
+        before = before.trimEnd();
+        after = '';
+      }
+    }
+    const next = before + (url ? '![](' + url + ')' : '') + after;
+    clearSelection();
+    onCursorChange?.(before.length);
+    setImageEdit({ before: draftMarkdown, after: next, message: url ? '已替换图片' : '已删除图片' });
+    onMarkdownChange(next);
+  }
+
+  const imageActions = {
+    disabled: actionsDisabled,
+    replace: setReplacing,
+    remove: (image: PreviewImage) => updateImage(image),
+  };
+
   const handleMarkdownChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
     setSelectedExcerpt(null);
+    setImageEdit(null);
     onMarkdownChange(event.target.value);
     onCursorChange?.(event.currentTarget.selectionStart);
   };
@@ -361,6 +398,23 @@ export function DraftEditorPane({
           />
         )}
       </div>
+
+      {replacing && (
+        <ReportImagePicker article={article} checkedReports={checkedReports}
+          current={replacing.url} markdown={draftMarkdown}
+          onChoose={url => updateImage(replacing, url)} onClose={() => setReplacing(null)} />
+      )}
+      {imageEdit && imageEdit.after === draftMarkdown && draftMarkdown !== article.content_markdown && (
+        <div role="status" className="flex shrink-0 items-center gap-3 border-b border-teal-100 bg-teal-50 px-4 py-2 text-xs text-teal-900">
+          <span className="flex-1">{imageEdit.message}，尚未保存</span>
+          <button type="button" disabled={actionsDisabled} className="px-1 py-1.5 underline" onClick={() => {
+            onMarkdownChange(imageEdit.before);
+            setImageEdit(null);
+          }}>撤销</button>
+          <button type="button" disabled={actionsDisabled} className="rounded-lg bg-[#016a71] px-3 py-1.5 text-white disabled:opacity-50"
+            onClick={() => void onSave()}>保存稿件</button>
+        </div>
+      )}
 
       {selection && (
         <form
@@ -497,6 +551,7 @@ export function DraftEditorPane({
               </div>
               <div ref={previewRef} onPointerDown={(event) => { selectingPreview.current = event.pointerType === 'mouse'; }}>
                 <MarkdownPreview
+                  imageActions={imageActions}
                   markdown={draftMarkdown}
                   citations={article.citations}
                   activeRefIndex={activeRefIndex}
@@ -524,6 +579,7 @@ export function DraftEditorPane({
             </h1>
             <div ref={previewRef} onPointerDown={(event) => { selectingPreview.current = event.pointerType === 'mouse'; }} className="pt-5">
               <MarkdownPreview
+                imageActions={imageActions}
                 markdown={draftMarkdown}
                 citations={article.citations}
                 activeRefIndex={activeRefIndex}

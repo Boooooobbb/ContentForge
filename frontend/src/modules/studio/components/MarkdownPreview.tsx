@@ -1,9 +1,17 @@
+import { Replace, Trash2 } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import { ZoomImage } from '@/shared/components/ZoomImage';
 import type { ArticleAnnotation, CitationItem } from '@/shared/types';
 import { resolveStudioAnnotationRange } from '../api';
 
+export type PreviewImage = SourceLine & { url: string };
+
 interface MarkdownPreviewProps {
+  imageActions?: {
+    disabled: boolean;
+    replace: (image: PreviewImage) => void;
+    remove: (image: PreviewImage) => void;
+  };
   markdown: string;
   citations: CitationItem[];
   activeRefIndex: number | null;
@@ -202,7 +210,7 @@ function renderInlineNodes(lines: SourceLine[], options: InlineOptions): ReactNo
 type BlockItem =
   | { type: 'h1' | 'h2' | 'h3' | 'blockquote' | 'ul' | 'ol' | 'p'; lines: SourceLine[] }
   | { type: 'hr' }
-  | { type: 'image'; alt: string; url: string };
+  | ({ type: 'image'; alt: string } & PreviewImage);
 
 function isSafeMarkdownImageUrl(url: string): boolean {
   return /^(https?:\/\/[^\s<>"]+|data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+)$/i.test(url);
@@ -243,7 +251,7 @@ function parseBlocks(markdown: string): BlockItem[] {
       const type = heading[1].length === 3 ? 'h3' : heading[1].length === 2 ? 'h2' : 'h1';
       blocks.push({ type, lines: [withoutPrefix(line, heading[0].length)] });
     } else if (image) {
-      if (isSafeMarkdownImageUrl(image[2])) blocks.push({ type: 'image', alt: image[1].trim(), url: image[2] });
+      if (isSafeMarkdownImageUrl(image[2])) blocks.push({ ...line, type: 'image', alt: image[1].trim(), url: image[2] });
     } else if (group) {
       let itemIndex = index - 1;
       const items: SourceLine[] = [];
@@ -275,6 +283,7 @@ export function MarkdownPreview({
   citations,
   activeRefIndex,
   onCitationClick,
+  imageActions,
   seamless = false,
   annotations,
   activeAnnotationId,
@@ -318,6 +327,18 @@ export function MarkdownPreview({
                 <div className="overflow-hidden rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-1.5">
                   <ZoomImage key={block.url} src={block.url} alt={block.alt || '文章配图'} className="mx-auto max-h-[420px] w-full rounded-[8px] object-contain" />
                 </div>
+                {imageActions && (
+                  <div className="flex select-none justify-center gap-2 text-xs font-medium">
+                    <button type="button" disabled={imageActions.disabled} onClick={() => imageActions.replace(block)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-2 text-teal-800 hover:bg-teal-50 disabled:opacity-50">
+                      <Replace size={14} aria-hidden />替换图片
+                    </button>
+                    <button type="button" disabled={imageActions.disabled} onClick={() => imageActions.remove(block)}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-stone-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-50">
+                      <Trash2 size={14} aria-hidden />删除图片
+                    </button>
+                  </div>
+                )}
                 {block.alt && <figcaption className="text-center text-[12px] text-[#92918b]">{block.alt}</figcaption>}
               </figure>
             );

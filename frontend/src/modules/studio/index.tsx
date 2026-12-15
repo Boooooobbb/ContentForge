@@ -538,6 +538,10 @@ export function StudioPage() {
     eventId,
     topic && incoming.current?.topicId === topic.id ? incoming.current.reportKeys : undefined,
   );
+  const checkedReports = useMemo(
+    () => timeline.story?.reports.filter(report => timeline.keys.includes(report.key)) ?? [],
+    [timeline.story, timeline.keys],
+  );
   const citedIds = article?.citations.flatMap(c => c.material_id == null ? [] : [c.material_id]) ?? [];
   const selectedCount = eventId ? timeline.keys.length || citedIds.length : selectedMaterialIds.length;
   const availableCount = eventId ? timeline.story?.reports.length ?? 0 : availableMaterials.length;
@@ -1591,6 +1595,8 @@ export function StudioPage() {
               onQuickRewriteSelection={(selection) => handleCreateAnnotation(selection, true)}
               onAnnotationClick={handlePreviewAnnotationClick}
               onTitleChange={setDraftTitle}
+              checkedReports={checkedReports}
+              onSave={handleSave}
               onMarkdownChange={setDraftMarkdown}
               onCursorChange={setEditorCursorPos}
               onCitationClick={handleCitationClick}

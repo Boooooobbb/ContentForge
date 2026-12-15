@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import pytest
 
 from app.core.database import get_db
-from app.core.models import Material
+from app.core.models import Material, ReportImages
 from app.main import app
 from app.modules.sources import stories
 from app.modules.studio.report_images import ReportImage, insert_images
@@ -112,15 +112,41 @@ def test_picked_report_images_in_variants_and_export(client, monkeypatch):
         assert "图源" not in body and "[2]" not in body and "参考素材溯源" not in body
         assert "other.jpg" not in body and "b.png" not in body and "img-proxy" not in body
     base = f"/api/v1/studio/articles/{article['id']}"
+    gallery = client.get(base + "/report-images").json()["data"]
+    assert len(gallery) == 3  # other.jpg occurs in both reports
+    assert {img["source"] for img in gallery} == {"甲社", "乙社"}
+    assert {img["url"] for img in gallery} == {
+        "https://cdn.example.org/a.png", "https://cdn.example.org/b.png",
+        "https://cdn.example.org/other.jpg",
+    }
+    assert next(img for img in gallery if img["url"] == images[0]["url"])["alt"] == "界面"
+    assert client.get("/api/v1/studio/articles/99999/report-images").status_code == 404
     switched = client.post(base + "/select-variant", json={"variant_id": "var_2"}).json()["data"]
     assert images[0]["url"] in switched["content_markdown"]
     html = client.post(base + "/export-wechat").json()["data"]["html"]
     assert '<img src="https://cdn.example.org/a.png"' in html and "图源" not in html
     assert "参考来源" not in html and "[1]" not in html
+    replacement = switched["content_markdown"].replace(images[0]["url"], images[1]["url"])
+    edited = client.put(base, json={"content_markdown": replacement}).json()["data"]
+    assert edited["draft_variants"][1]["content_markdown"] == replacement
+    assert edited["draft_variants"][0]["content_markdown"] == article["content_markdown"]
+    deleted = replacement.replace(f"![]({images[1]['url']})", "")
+    assert client.put(base, json={"content_markdown": deleted}).status_code == 200
+    assert "<img " not in client.post(base + "/export-wechat").json()["data"]["html"]
+    assert client.get(base + "/report-images").json()["data"] == gallery
     payload["report_image_ids"] = [images[1]["id"]]
     rewritten = client.post(base + "/regenerate", json=payload).json()["data"]
     assert images[1]["url"] in rewritten["content_markdown"]
     assert images[0]["url"] not in rewritten["content_markdown"]
+
+    # A saved draft can have URL-only legacy records. Never offer stale or unrelated images.
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        db.get(ReportImages, ids[0]).report_url = "https://example.org/changed"
+        db.get(ReportImages, ids[1]).images = {images[0]["id"]: images[0]["url"]}
+        db.commit()
+    assert client.get(base + "/report-images").json()["data"] == [
+        {"url": images[0]["url"], "alt": "", "source": "甲社", "title": "甲"}
+    ]
 
 
 def test_manual_images_follow_cited_paragraphs_and_hide_sources():

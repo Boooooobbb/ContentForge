@@ -397,6 +397,24 @@ def _fetch_materials_ordered(db: Session, material_ids: list[int]) -> list[Mater
     return [by_id[mid] for mid in unique_ids if mid in by_id]
 
 
+def list_report_images(db: Session, article_id: int) -> list[dict[str, str]]:
+    """Return cached originals for the current draft, even after its event leaves the feed."""
+    article = _get_article(db, article_id)
+    ids = [
+        c["material_id"] for c in article.citations or []
+        if isinstance(c, dict) and isinstance(c.get("material_id"), int)
+    ]
+    materials = _fetch_materials_ordered(db, ids)
+    sources = {m.id: m.source_name for m in materials}
+    images: dict[str, dict[str, str]] = {}
+    for image in selected_images(db, materials, []):
+        images.setdefault(image.url, {
+            "url": image.url, "alt": image.alt,
+            "title": image.title, "source": sources[image.material_id],
+        })
+    return list(images.values())
+
+
 def _material_to_llm_dict(material: Material) -> dict[str, Any]:
     return {
         "id": material.id,
