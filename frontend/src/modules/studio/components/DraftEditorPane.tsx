@@ -126,7 +126,9 @@ export function DraftEditorPane({
   onCitationClick,
   onGenerateFirstDraft,
 }: DraftEditorPaneProps) {
-  const [viewMode, setViewMode] = useState<EditorViewMode>('edit');
+  const [viewMode, setViewMode] = useState<EditorViewMode>(() =>
+    /^!\[[^\]]*\]\(\S+\)$/m.test(draftMarkdown) ? 'preview' : 'edit',
+  );
   const [selectedExcerpt, setSelectedExcerpt] = useState<SelectedExcerpt | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -268,7 +270,7 @@ export function DraftEditorPane({
         <div className="mx-auto flex w-full max-w-[680px] flex-1 flex-col justify-center">
           <EmptyState
             title="尚未起草初稿 · 选好左侧素材与模板即可开始"
-            description="系统将按所选结构模板起草，并严格基于勾选素材标注 [1][2] 来源编号，生成后可直接在长文画布精修或双栏预览。"
+            description="根据所选素材和结构模板起草。生成后可直接编辑正文或预览图文排版。"
             action={
               <Button
                 variant="primary"
@@ -359,37 +361,6 @@ export function DraftEditorPane({
           />
         )}
       </div>
-
-      {article.citations.length > 0 && (
-        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[#e5e3de] bg-[#faf8f5]/75 px-4 py-1.5 sm:px-6">
-          <span className="shrink-0 text-[11px] font-normal text-[#92918b]">
-            引用
-          </span>
-          {article.citations.map((citation) => {
-            const isActive = activeRefIndex === citation.ref_index;
-            const citedInBody = draftMarkdown.includes(
-              `[${citation.ref_index}]`,
-            );
-            return (
-              <button
-                key={citation.ref_index}
-                type="button"
-                onClick={() => onCitationClick(citation.ref_index)}
-                title={`${citation.source_name || '来源'} · ${citation.title}${citedInBody ? '' : '（正文未标）'}`}
-                className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors ${
-                  isActive
-                    ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
-                    : citedInBody
-                      ? 'border-[#d1d1cd] bg-[#fdfbfa] text-[#27251e] hover:bg-[#f2efe9]'
-                      : 'border-[#e5e3de] bg-transparent text-[#92918b] hover:bg-[#f2efe9] hover:text-[#27251e]'
-                }`}
-              >
-                [{citation.ref_index}]
-              </button>
-            );
-          })}
-        </div>
-      )}
 
       {selection && (
         <form

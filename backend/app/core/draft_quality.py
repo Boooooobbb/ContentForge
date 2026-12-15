@@ -19,7 +19,9 @@ _TEMPLATE_LEAK_RE = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 _TRAILING_TRACE_RE = re.compile(
-    r"\n*(?:^-{3,}[ \t]*\r?\n+)?^#{2,3}[ \t]*参考素材溯源[ \t]*(?:[:：][ \t]*)?(?:\r?\n|$)[\s\S]*$",
+    r"(?:^-{3,}[ \t]*\r?\n+)?^(?:#{1,6}[ \t]*|\*{2}|(?=[^\n]{2,10}[：:][ \t]*$))"
+    r"(?:参考素材溯源|参考素材来源|参考来源|参考资料|引用来源|资料来源|来源)"
+    r"(?:\*{2})?[ \t]*[:：]?[ \t]*(?:\r?\n|$)",
     re.MULTILINE,
 )
 _H2_RE = re.compile(r"^##[ \t]+(.+)$", re.MULTILINE)
@@ -112,6 +114,15 @@ def strip_invalid_citations(text: str, max_ref: int) -> tuple[str, list[int]]:
     if not text or max_ref <= 0:
         return text, []
 
+    return _remove_markers(text, max_ref)
+
+
+def without_sources(text: str) -> str:
+    """Render generated copy without the internal evidence markers or bibliography."""
+    return _remove_markers(strip_trace_footer(text), 0)[0].strip()
+
+
+def _remove_markers(text: str, max_ref: int) -> tuple[str, list[int]]:
     invalid_matches = [
         (match, ref) for match, ref in _citation_matches(text) if not 1 <= ref <= max_ref
     ]
@@ -150,8 +161,15 @@ def strip_invalid_citations(text: str, max_ref: int) -> tuple[str, list[int]]:
     return result, invalid_refs
 
 
-def _strip_trace_footer(markdown: str) -> str:
-    return _TRAILING_TRACE_RE.sub("", markdown).strip()
+def strip_trace_footer(markdown: str) -> str:
+    for heading in _TRAILING_TRACE_RE.finditer(markdown):
+        if any(
+            match["fence"] and match.start() <= heading.start() < match.end()
+            for match in _CITATION_RE.finditer(markdown)
+        ):
+            continue
+        return markdown[: heading.start()].strip()
+    return markdown.strip()
 
 
 def _extract_paragraphs(body: str) -> list[str]:
@@ -270,6 +288,7 @@ def evaluate_draft_quality(
     personal_viewpoint: str = "",
     length_preset: str = "standard",
     forbidden_hits_scrubbed: int = 0,
+    generation_audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Audit a generated or edited draft across 6 editorial quality dimensions."""
     tpl = template or {}
@@ -278,7 +297,7 @@ def evaluate_draft_quality(
     clean_options = [str(opt).strip() for opt in (title_options or []) if str(opt).strip()]
     clean_outline = [str(item).strip() for item in (outline or []) if str(item).strip()]
     raw_markdown = str(content_markdown or "")
-    body = _strip_trace_footer(raw_markdown)
+    body = strip_trace_footer(raw_markdown)
     # Image URLs and credits are not prose and should not change length or citation scores.
     body = "\n".join(line for line in body.split("\n") if not _IMAGE_LINE_RE.match(line.strip()))
     scrubbed_count = max(0, int(forbidden_hits_scrubbed or 0))
@@ -373,13 +392,26 @@ def evaluate_draft_quality(
         elif citation_coverage >= 0.8 and para_ratio >= 0.65:
             cite_note = (
                 f"已覆盖 {len(cited_refs)}/{len(valid_ref_set)} 条素材，"
-                "多数核心段落含有 [n] 溯源标注。"
+                "多数核心段落有素材支持。"
             )
         else:
             cite_note = (
                 f"当前覆盖 {len(cited_refs)}/{len(valid_ref_set)} 条素材，"
-                "部分核心段落缺少 [n] 事实出处。"
+                "部分核心段落的事实依据待核对。"
             )
+
+    # The published body has no markers. Preserve the generation-time evidence audit
+    # on saves and variant switches instead of scoring the clean copy as unsupported.
+    if generation_audit and valid_ref_set and not found_refs:
+        grounding = next(
+            (d for d in generation_audit.get("dimensions", []) if d["key"] == "citation_grounding"),
+            None,
+        )
+        if grounding:
+            cited_refs = sorted(set(generation_audit.get("cited_refs", [])) & valid_ref_set)
+            citation_coverage = round(len(cited_refs) / len(valid_ref_set), 2)
+            cite_score = grounding["score"]
+            cite_note = f"起草时使用 {len(cited_refs)}/{len(valid_ref_set)} 条素材，修改后请核对事实。"
 
     # 3. structure_fit
     h2_headings = _H2_RE.findall(body)
@@ -572,7 +604,7 @@ def evaluate_draft_quality(
         "citation_grounding": (
             f"先清理或核对越界引用 {invalid_refs}，并核查无标注段落的事实出处。"
             if invalid_refs
-            else "补齐未引用素材，并将关键事实与数据句末的 [1][2] 溯源编号写全。"
+            else "对照参考素材核实关键事实和数据，删除依据不足的论断。"
         ),
         "structure_fit": (
             "删除或改写模板提示符标签，确保正文有 2–3 个信息增量明确的 ## 二级小标题。"

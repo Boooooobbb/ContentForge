@@ -126,25 +126,25 @@ export function StudioReports({ timeline, citations, disabled, active, token }: 
               )}
             </div>
             <div className="flex items-center justify-between gap-1">
-              {keys.length ? (
-                <span aria-live="polite">随初稿插入 {images.length} / 12 张原图</span>
-              ) : <span className="text-stone-500">勾选报道后可挑选原图</span>}
+              <span aria-live="polite">
+                {images.length ? '仅插入手选原图 ' + images.length + ' / 12 张' : '按正文自动配图，最多 3 张 · 可手选'}
+              </span>
               {!!images.length && <button className="text-teal-800 hover:underline" disabled={disabled} onClick={clearImages}>清空选图</button>}
             </div>
-            {!!images.length && <p className="text-[11px] text-stone-500">使用媒体外链，发布前请核对图片及使用授权。</p>}
+            <p className="text-[11px] text-stone-500">使用报道原图外链，发布前请核对图片和授权。</p>
           </>
         )}
         {missing && <button disabled={disabled} className="text-red-700" onClick={() => setKeys([])}>所选报道已变化，点击清空重选</button>}
       </div>
       {citations.length > 0 && (
         <div className="space-y-2 border-b py-3">
-          <h4 className="font-semibold">当前稿件引用</h4>
-          {!keys.length && <p>未另选报道时，重写沿用当前引用。</p>}
+          <h4 className="font-semibold">当前稿件参考报道</h4>
+          {!keys.length && <p>未另选报道时，重写沿用当前报道。</p>}
           {citations.map(c => (
             <a key={c.ref_index} ref={active === c.ref_index ? current : null}
               className={'block rounded p-1 hover:underline ' + (active === c.ref_index ? 'bg-teal-100' : '')}
               href={c.url} target="_blank" rel="noreferrer">
-              [{c.ref_index}] {c.source_name} · {c.title} ↗
+              {c.source_name} · {c.title} ↗
             </a>
           ))}
         </div>

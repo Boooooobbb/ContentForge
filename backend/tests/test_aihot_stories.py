@@ -7,7 +7,7 @@ from app.core.database import get_db
 from app.core.models import Material
 from app.main import app
 from app.modules.sources import stories
-from app.modules.studio.report_images import insert_images
+from app.modules.studio.report_images import ReportImage, insert_images
 
 
 @pytest.fixture(autouse=True)
@@ -96,7 +96,10 @@ def test_picked_report_images_in_variants_and_export(client, monkeypatch):
     generate = "/api/v1/studio/generate"
     payload = {"topic_id": 1, "template_id": 1, "material_ids": ids}
     plain = client.post(generate, json=payload).json()["data"]
-    assert "cdn.example.org" not in plain["content_markdown"]
+    for draft in plain["draft_variants"]:
+        assert "![](https://cdn.example.org/" in draft["content_markdown"]
+        assert "[1]" not in draft["content_markdown"]
+        assert 1 <= draft["content_markdown"].count("![](") <= 3
     payload["report_image_ids"] = [images[0]["id"]] * 2
     assert client.post(generate, json={**payload, "material_ids": ids[:1]}).status_code == 409
     invalid = {**payload, "report_image_ids": [images[0]["url"]]}
@@ -106,28 +109,48 @@ def test_picked_report_images_in_variants_and_export(client, monkeypatch):
     for variant in article["draft_variants"]:
         body = variant["content_markdown"]
         assert body.count(images[0]["url"]) == 1
-        assert "图源：甲社（来源 2）" in body
+        assert "图源" not in body and "[2]" not in body and "参考素材溯源" not in body
         assert "other.jpg" not in body and "b.png" not in body and "img-proxy" not in body
     base = f"/api/v1/studio/articles/{article['id']}"
     switched = client.post(base + "/select-variant", json={"variant_id": "var_2"}).json()["data"]
     assert images[0]["url"] in switched["content_markdown"]
     html = client.post(base + "/export-wechat").json()["data"]["html"]
-    assert '<img src="https://cdn.example.org/a.png"' in html and "图源：甲社" in html
+    assert '<img src="https://cdn.example.org/a.png"' in html and "图源" not in html
+    assert "参考来源" not in html and "[1]" not in html
     payload["report_image_ids"] = [images[1]["id"]]
     rewritten = client.post(base + "/regenerate", json=payload).json()["data"]
     assert images[1]["url"] in rewritten["content_markdown"]
     assert images[0]["url"] not in rewritten["content_markdown"]
 
 
-def test_place_images_after_cited_paragraphs_and_before_reference_list():
-    source = Material(id=7, source_name="一手信源")
+def test_manual_images_follow_cited_paragraphs_and_hide_sources():
     text = "# 标题\n\n介绍\n\n第一段[2]\n\n第二段[2]\n\n## 参考来源\n\n[2] 资料"
-    images = [(source, "https://example.org/1.png"), (source, "https://example.org/2.png")]
+    images = [ReportImage(7, "", f"https://example.org/{i}.png") for i in (1, 2)]
     body = insert_images(text, [{"material_id": 7, "ref_index": 2}], images)
-    assert body.index("第一段") < body.index("1.png") < body.index("第二段")
-    assert body.index("第二段") < body.index("2.png") < body.index("## 参考来源")
-    fallback = insert_images(text, [], images[:1])
-    assert fallback.index("第二段") < fallback.index("1.png") < fallback.index("## 参考来源")
+    assert body.index("第一段") < body.index("1.png") < body.index("第二段") < body.index("2.png")
+    assert "[2]" not in body and "参考来源" not in body
+    assert "1.png" in insert_images(text, [], images[:1])
+
+
+def test_auto_matches_each_variant_by_image_description_and_filters_unrelated_art():
+    charts = ReportImage(7, "新品", "https://example.org/chart.png", "性能对比")
+    panel = ReportImage(7, "新品", "https://example.org/panel.png", "操作界面")
+    unrelated = ReportImage(8, "东京", "https://example.org/other.png", "风景")
+    logo = ReportImage(7, "新品", "https://example.org/logo.png", "性能对比")
+    images = [logo, unrelated, panel, charts]
+    for a, b in [(charts, panel), (panel, charts)]:
+        text = f"{a.alt}[1]。\n\n过渡段落\n\n{b.alt}[1]。\n\n没有相关图片的段落"
+        result = insert_images(text, [{"material_id": 7, "ref_index": 1}], images, automatic=True)
+        assert result.count("![](") == 2
+        assert result.index(a.alt) < result.index(a.url) < result.index(b.alt) < result.index(b.url)
+        assert "[1]" not in result and "logo.png" not in result and "other.png" not in result
+
+
+def test_source_free_copy_keeps_markdown_and_code_without_images():
+    original = "正文 [1][2]。见 [3](https://example.org) 和 `[4]`。\n\n~~~\nitems[1]\n## 来源\n~~~"
+    text = original + "\n\n---\n\n### 参考素材溯源\n[1] 资料"
+    assert insert_images(text, [], []) == original.replace(" [1][2]", "")
+    assert insert_images("正文[1]。\n\n参考来源：\n[1] 资料", [], []) == "正文。"
 
 
 def test_select_all_reports_and_reuse_recent_briefs(client, monkeypatch):

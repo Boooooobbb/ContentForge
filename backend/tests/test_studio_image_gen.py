@@ -169,7 +169,7 @@ def test_openai_compatible_image_client_and_wechat_html_images(
         "![危险图](javascript:alert(1))\n\n"
         "正文段落。"
     )
-    html_out = studio_service._markdown_to_wechat_html(md, [])
+    html_out = studio_service._markdown_to_wechat_html(md)
     assert '<img src="https://cdn.example.com/chart.png"' in html_out
     assert "<figcaption" in html_out
     assert "javascript:" not in html_out

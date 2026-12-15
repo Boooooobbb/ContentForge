@@ -252,9 +252,11 @@ async def select_reports(db: Session, material_id: int, keys: list[str]) -> list
         if "AIHOT 报道" in m.tags
     }
     materials = []
-    image_sets: dict[str, dict[str, str]] = {}
+    image_sets: dict[str, dict[str, dict[str, str]]] = {}
     for row, info, url in zip(selected, details, urls, strict=True):
-        links = {img["id"]: img["url"] for img in info["images"]}
+        links = {
+            img["id"]: {"url": img["url"], "alt": img["alt"]} for img in info["images"]
+        }
         if url in image_sets:
             image_sets[url].update(links)
             continue

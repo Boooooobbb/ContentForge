@@ -90,7 +90,7 @@ class ReportImages(Base):
         ForeignKey("materials.id", ondelete="CASCADE"), primary_key=True
     )
     report_url: Mapped[str] = mapped_column(String(1000))
-    images: Mapped[dict[str, str]] = mapped_column(JSON)
+    images: Mapped[dict[str, str | dict[str, str]]] = mapped_column(JSON)
 
 
 class HotRank(Base):

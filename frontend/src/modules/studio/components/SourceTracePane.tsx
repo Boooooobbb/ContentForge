@@ -139,7 +139,7 @@ export function SourceTracePane({
                 参考素材溯源
               </h2>
               <p className="text-[12px] font-normal leading-[1.43] text-[#92918b]">
-                勾选参与生成的事实素材 · 点击 [1] 定位核验
+                勾选参与生成的事实素材，可随时核验原文
               </p>
             </div>
             <span className="shrink-0 text-[11px] font-medium text-[#72706b] tabular-nums">
@@ -225,7 +225,7 @@ export function SourceTracePane({
             </p>
             <p className="mt-1.5 text-[12px] leading-[1.5] text-[#92918b]">
               {filterMode === 'cited'
-                ? '点击「一键生成初稿」后，正文引用的事实素材会自动绑定 [1]、[2] 溯源编号'
+                ? '生成初稿后，可在这里核对关联的事实素材'
                 : '请先在「订阅与素材」中抓取或手动录入原始素材'}
             </p>
           </div>

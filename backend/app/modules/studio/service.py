@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import writing_memory
-from app.core.draft_quality import evaluate_draft_quality
+from app.core.draft_quality import evaluate_draft_quality, without_sources
 from app.core.image_gen import (
     SUPPORTED_IMAGE_RATIOS,
     SUPPORTED_IMAGE_STYLES,
@@ -41,7 +41,7 @@ from app.core.models import (
 )
 from app.core.prompts import PROMPT_PRESETS_META
 from app.core.responses import ArticleStatus, TemplateStatus, TopicStatus
-from app.modules.studio.report_images import insert_images, selected_images
+from app.modules.studio.report_images import ReportImage, insert_images, selected_images
 from app.modules.studio.schemas import (
     StudioAnnotationApplyAllRequest,
     StudioAnnotationApplyRequest,
@@ -179,6 +179,7 @@ def _quality_report(
         template=template,
         personal_viewpoint=personal_viewpoint or "",
         length_preset=length_preset,
+        generation_audit=stored_report,
         forbidden_hits_scrubbed=stored_report.get("forbidden_hits_scrubbed", 0),
     )
 
@@ -447,7 +448,8 @@ async def _generate_variants(
     *,
     topic: dict[str, Any],
     materials: list[Material],
-    images: list[tuple[Material, str]],
+    images: list[ReportImage],
+    automatic_images: bool,
     template: dict[str, Any],
     personal_viewpoint: str,
     instruction: str | None = None,
@@ -518,13 +520,19 @@ async def _generate_variants(
             "editorial_plan": editorial_plan if isinstance(editorial_plan, dict) else None,
         }
         report = draft.get("quality_report")
-        variant["quality_report"] = (
+        audit = (
             report if isinstance(report, dict) else _quality_report(
                 variant, template, personal_viewpoint, length_preset
             )
         )
         variant["content_markdown"] = insert_images(
-            variant["content_markdown"], variant["citations"], images
+            variant["content_markdown"], variant["citations"], images, automatic=automatic_images
+        )
+        variant["title"] = without_sources(variant["title"])
+        for field in ("title_options", "outline"):
+            variant[field] = [without_sources(item) for item in variant[field]]
+        variant["quality_report"] = _quality_report(
+            variant, template, personal_viewpoint, length_preset, audit
         )
         variants.append(variant)
     return variants
@@ -713,6 +721,7 @@ async def generate_article_draft(
         topic=topic_dict,
         materials=materials,
         images=selected_images(db, materials, payload.report_image_ids),
+        automatic_images=not payload.report_image_ids,
         template=writing_memory.writing_template(
             db, payload.memory_id, template, _serialize_template(template)
         ),
@@ -825,6 +834,7 @@ async def regenerate_article_draft(
         topic=topic_dict,
         materials=materials,
         images=selected_images(db, materials, payload.report_image_ids),
+        automatic_images=not payload.report_image_ids,
         template=writing_memory.writing_template(
             db, payload.memory_id, template, _serialize_template(template)
         ),
@@ -1014,6 +1024,8 @@ async def _revise_annotated_span(
         **revision_context,
     )
     revised_text = result["revised_text"]
+    if not re.search(r"\[\d+\]", working[start:end]):
+        revised_text = without_sources(revised_text) or working[start:end]
     delta = len(revised_text) - (end - start)
     now = utcnow().isoformat()
     annotation.update(
@@ -1209,7 +1221,7 @@ def _render_inline_wechat(text: str) -> str:
     return escaped
 
 
-def _markdown_to_wechat_html(markdown_text: str, citations: list[dict[str, Any]]) -> str:
+def _markdown_to_wechat_html(markdown_text: str) -> str:
     """Convert Markdown into clean inline-styled HTML compatible with WeChat MP editor."""
     lines = (markdown_text or "").splitlines()
     blocks: list[str] = []
@@ -1341,21 +1353,6 @@ def _markdown_to_wechat_html(markdown_text: str, citations: list[dict[str, Any]]
     flush_paragraph()
     flush_list()
 
-    if citations and "参考素材溯源" not in markdown_text:
-        cite_rows = "".join(
-            '<p style="margin:4px 0;font-size:13px;color:#64748B;line-height:1.6;">'
-            f"[{c.get('ref_index', idx)}] {html_lib.escape(str(c.get('source_name', '来源')))}："
-            f"《{html_lib.escape(str(c.get('title', '')))}》"
-            f"{(' ' + html_lib.escape(str(c.get('url', '')))) if c.get('url') else ''}"
-            "</p>"
-            for idx, c in enumerate(citations, start=1)
-        )
-        blocks.append(
-            '<section style="margin-top:28px;padding-top:14px;border-top:1px solid #E2E8F0;">'
-            '<p style="margin:0 0 8px 0;font-size:13px;font-weight:700;color:#475569;">参考来源</p>'
-            f"{cite_rows}</section>"
-        )
-
     inner = "\n".join(blocks)
     return (
         '<section style="font-family:-apple-system,BlinkMacSystemFont,\'PingFang SC\','
@@ -1384,8 +1381,7 @@ def export_article_wechat(db: Session, article_id: int) -> dict[str, Any]:
     if article is None:
         raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
 
-    citations = list(article.citations or [])
-    html_output = _markdown_to_wechat_html(article.content_markdown, citations)
+    html_output = _markdown_to_wechat_html(article.content_markdown)
     plain_text = _markdown_to_plain_text(article.content_markdown)
     return {
         "html": html_output,

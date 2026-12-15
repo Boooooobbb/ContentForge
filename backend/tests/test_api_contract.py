@@ -408,7 +408,7 @@ def test_module4_studio_and_module5_articles_closed_loop(client: TestClient) -> 
     assert draft["generation_count"] == 1
     assert len(draft["title_options"]) == 3
     assert len(draft["outline"]) >= 3
-    assert "[1]" in draft["content_markdown"]
+    assert "[1]" not in draft["content_markdown"]
     assert draft["citations"][0]["material_id"] == material_id
 
     # Topic should be marked drafted

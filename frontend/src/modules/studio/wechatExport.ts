@@ -1,4 +1,4 @@
-import type { CitationItem, WeChatExportResult } from '@/shared/types';
+import type { WeChatExportResult } from '@/shared/types';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -46,14 +46,6 @@ function renderInlineWechatHtml(text: string): string {
   return out;
 }
 
-function hasReferenceSection(markdown: string): boolean {
-  return (
-    markdown.includes('参考素材溯源') ||
-    markdown.includes('参考素材来源') ||
-    markdown.includes('参考来源')
-  );
-}
-
 /**
  * Convert article Markdown into clean inline-styled HTML suitable for pasting
  * directly into the WeChat Official Account (微信公众号) rich-text editor.
@@ -61,7 +53,6 @@ function hasReferenceSection(markdown: string): boolean {
 export function convertMarkdownToWechatHtml(
   title: string,
   markdown: string,
-  citations: CitationItem[],
 ): WeChatExportResult {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const htmlParts: string[] = [];
@@ -200,36 +191,8 @@ export function convertMarkdownToWechatHtml(
 
   closeLists();
 
-  const shouldAppendCitations =
-    citations.length > 0 && !hasReferenceSection(markdown);
-
-  if (shouldAppendCitations) {
-    htmlParts.push(
-      '<section style="margin-top:26px;padding:14px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;color:#64748b;line-height:1.7;">',
-    );
-    htmlParts.push(
-      '<p style="margin:0 0 8px 0;font-weight:700;color:#334155;">参考素材来源</p>',
-    );
-    for (const c of citations) {
-      const urlText = c.url ? ` · ${escapeHtml(c.url)}` : '';
-      htmlParts.push(
-        `<p style="margin:4px 0;">[${c.ref_index}] ${escapeHtml(c.title)}（${escapeHtml(c.source_name)}）${urlText}</p>`,
-      );
-    }
-    htmlParts.push('</section>');
-  }
-
   htmlParts.push('</section>');
-
   const plainLines = [title.trim(), '', markdown.trim()];
-  if (shouldAppendCitations) {
-    plainLines.push('', '参考素材来源：');
-    for (const c of citations) {
-      plainLines.push(
-        `[${c.ref_index}] ${c.title}（${c.source_name}）${c.url ? ` ${c.url}` : ''}`,
-      );
-    }
-  }
 
   return {
     title: title.trim() || '未命名初稿',
@@ -294,7 +257,6 @@ export async function copyWechatRichText(
 export function downloadMarkdownFile(
   title: string,
   markdown: string,
-  citations: CitationItem[],
 ): void {
   const safeTitle = (title.trim() || 'ContentForge初稿').replace(
     /[\\/:*?"<>|]/g,
@@ -306,14 +268,6 @@ export function downloadMarkdownFile(
     sections.push(`# ${title.trim()}`);
   }
   sections.push(markdown.trim());
-
-  if (citations.length > 0 && !hasReferenceSection(markdown)) {
-    const refLines = citations.map(
-      (c) =>
-        `- [${c.ref_index}] ${c.title}（${c.source_name}）${c.url ? ` - ${c.url}` : ''}`,
-    );
-    sections.push(`---\n\n### 参考素材来源\n\n${refLines.join('\n')}`);
-  }
 
   const fullContent = `${sections.join('\n\n')}\n`;
   const blob = new Blob([fullContent], { type: 'text/markdown;charset=utf-8' });

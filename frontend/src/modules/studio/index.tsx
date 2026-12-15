@@ -542,6 +542,13 @@ export function StudioPage() {
   const selectedCount = eventId ? timeline.keys.length || citedIds.length : selectedMaterialIds.length;
   const availableCount = eventId ? timeline.story?.reports.length ?? 0 : availableMaterials.length;
   const reportImageIds = timeline.images.map(image => image.id);
+  const imageFeedback = (markdown: string) => {
+    if (!eventId) return '';
+    const count = markdown.match(/^!\[[^\]]*\]\(\S+\)$/gm)?.length ?? 0;
+    return count
+      ? '当前方案已' + (reportImageIds.length ? '插入手选原图 ' : '自动配图 ') + count + ' 张。'
+      : '当前方案未匹配到合适的报道原图。';
+  };
   const resolveMaterialIds = async () => {
     if (!eventId) return selectedMaterialIds;
     if (!timeline.keys.length) return citedIds;
@@ -611,8 +618,7 @@ export function StudioPage() {
       setMobilePane('center');
       setFeedback({
         variant: 'success',
-        message: `已生成 ${res.data.draft_variants?.length || 1} 套初稿方案（v${res.data.generation_count}），当前方案关联 ${res.data.citations.length} 条可核验出处。` +
-          (reportImageIds.length ? `每套已插入 ${reportImageIds.length} 张报道原图。` : ''),
+        message: `已生成 ${res.data.draft_variants?.length || 1} 套初稿方案（v${res.data.generation_count}）。` + imageFeedback(res.data.content_markdown),
       });
     } catch (err) {
       if (!isCurrentMutation()) return;
@@ -657,9 +663,9 @@ export function StudioPage() {
       applyArticleToEditor(res.data);
       setFeedback({
         variant: 'success',
-        message: instruction
+        message: (instruction
           ? `已按补充指令重新起草，当前为 v${res.data.generation_count}。`
-          : `已切换模板「${targetTemplate?.name ?? ''}」重写初稿，当前为 v${res.data.generation_count}。`,
+          : `已切换模板「${targetTemplate?.name ?? ''}」重写初稿，当前为 v${res.data.generation_count}。`) + imageFeedback(res.data.content_markdown),
       });
     } catch (err) {
       if (!isCurrentMutation()) return;
@@ -1041,7 +1047,6 @@ export function StudioPage() {
     downloadMarkdownFile(
       draftTitle.trim() || article.title,
       draftMarkdown,
-      article.citations,
     );
     setFeedback({
       variant: 'info',
@@ -1533,7 +1538,7 @@ export function StudioPage() {
                     <div className="flex items-center justify-between text-[12px] font-normal text-[#72706b]">
                       <span>已选素材</span>
                       <span className="font-medium tabular-nums text-[#27251e]">
-                        {eventId ? `${selectedCount} 篇报道 · ${reportImageIds.length} 张原图` : `${selectedCount} / ${availableCount} 条`}
+                        {eventId ? `${selectedCount} 篇报道 · ${reportImageIds.length ? '手选 ' + reportImageIds.length + ' 张' : '自动配图'}` : `${selectedCount} / ${availableCount} 条`}
                       </span>
                     </div>
                     <Button
@@ -1564,6 +1569,7 @@ export function StudioPage() {
             ].join(' ')}
           >
             <DraftEditorPane
+              key={[article?.id, article?.generation_count, selectedVariantId].join('-')}
               article={article}
               selectedTemplate={selectedTemplate}
               draftTitle={draftTitle}
