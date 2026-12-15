@@ -1377,7 +1377,9 @@ def _load_article_images(db: Session, article_id: int) -> list[dict[str, Any]]:
     raw_items = row.value.get("items")
     if not isinstance(raw_items, list):
         return []
-    return [dict(item) for item in raw_items if isinstance(item, dict)][:MAX_IMAGES_PER_ARTICLE]
+    return [
+        dict(item) for item in raw_items if isinstance(item, dict) and not item.get("is_placeholder")
+    ][:MAX_IMAGES_PER_ARTICLE]
 
 
 def list_article_images(db: Session, article_id: int) -> list[dict[str, Any]]:
@@ -1421,8 +1423,10 @@ def _save_article_image_record(db: Session, article_id: int, record: dict[str, A
 async def generate_studio_image(
     db: Session,
     payload: StudioImageGenerateRequest,
+    *,
+    asset_base: str = "",
 ) -> dict[str, Any]:
-    """Generate a placeholder or real AI illustration and optionally save to article gallery."""
+    """Generate an AI illustration and optionally save to article gallery."""
     if payload.aspect_ratio not in SUPPORTED_IMAGE_RATIOS:
         raise HTTPException(
             status_code=400,
@@ -1453,6 +1457,16 @@ async def generate_studio_image(
     result["article_id"] = payload.article_id
 
     if payload.article_id is not None:
+        # Keep large image payloads out of the article, its variants and gallery JSON.
+        url = result["image_url"]
+        if asset_base and url.startswith("data:image/"):
+            image_id = result["id"]
+            db.add(RuntimeKV(
+                key=f"ai_image:{payload.article_id}:{image_id}",
+                value={"data": url.split(",", 1)[1]},
+            ))
+            result["image_url"] = f"{asset_base}/{image_id}"
+            result["markdown_snippet"] = result["markdown_snippet"].replace(url, result["image_url"])
         _save_article_image_record(db, payload.article_id, result)
 
     return result

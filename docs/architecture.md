@@ -334,7 +334,8 @@ erDiagram
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/health` | 探测后端在线状态、当前 LLM 模式及已挂载模块 | `{ status: "ok", llm_mode, modules: ["sources","topics","templates","studio","articles"] }` |
 | `GET` | `/api/v1/settings/models` | 查看当前浏览器的写作、生图设置，不返回密钥 | `{ writing, image }` |
-| `PATCH` | `/api/v1/settings/models` | 按需传入 `writing` 或 `image`，值为 `{base_url, model, api_key}`，传 `null` 恢复默认 | `{ saved: true }` |
+| `PATCH` | `/api/v1/settings/models` | 按需传入 `writing` 或 `image`，值为 `{base_url, model, api_key}`，传 `null` 清除该项 | `{ saved: true }` |
+| `POST` | `/api/v1/settings/models/{kind}/test` | 写作或生图连接测试，使用表单配置或同一地址已保存的密钥 | `{connected: true, image_url?}` |
 
 ### 5.1 模块 1：信息源管理（`/api/v1/sources`）
 
@@ -426,10 +427,9 @@ erDiagram
 4. `trial_preview(template: dict, topic: dict, materials: list[dict]) -> dict`
    - 使用指定历史话题对 `draft_pending` 模板进行轻量试写验证，输出 `preview_title`、`preview_outline`、`preview_opening` 与 `alignment_note`。
 
-### 双实现与优雅降级策略
+### 用户模型配置
 
-- **`OpenAICompatibleLLMClient`**（`LLM_MODE=openai`）：基于 `httpx.AsyncClient` 调用 `{LLM_BASE_URL}/chat/completions`（支持 JSON Mode，兼容 OpenAI / DeepSeek / 通义千问 / 豆包 / 硅基流动等任意 OpenAI-compatible 网关）。若 `LLM_API_KEY` 未配置、网络超时或响应解析异常，返回错误并提示用户检查配置或重试。
-- **工厂函数 `get_llm_client()`**：根据 `settings.LLM_MODE` 返回对应实例，供模块 `service.py` 直接调用。
+写作和生图分别使用当前浏览器的加密配置。没有配置时返回 503。连接测试调用相同的服务，使用固定测试提示词，不会创建稿件、保存设置或写入配图库。
 
 ---
 

@@ -1,16 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Image, Loader2, PenTool, RotateCcw } from 'lucide-react';
+import { CheckCircle2, ImageIcon, Loader2, PenTool, RotateCcw, Trash2, Zap } from 'lucide-react';
 import { apiRequest } from '@/shared/api';
 import { invalidateCache } from '@/shared/cache';
 import { Button, Modal } from '@/shared/components/ui';
 
 const services = [
   { kind: 'writing', label: '写作', icon: PenTool, example: 'gpt-4o-mini' },
-  { kind: 'image', label: '生图', icon: Image, example: 'gpt-image-1' },
+  { kind: 'image', label: '生图', icon: ImageIcon, example: 'gpt-image-1' },
 ] as const;
 type Kind = typeof services[number]['kind'];
 type Fields = { base_url: string; model: string; api_key: string };
-type Settings = Record<Kind, Omit<Fields, 'api_key'> & { default_model: string }>;
+type Settings = Record<Kind, Omit<Fields, 'api_key'>>;
+type TestResult = { pending?: boolean; error?: string; preview?: string };
 const empty: Fields = { base_url: '', model: '', api_key: '' };
 const endpoint = '/settings/models';
 const inputClass = 'mt-1 h-10 w-full rounded-lg border border-[#d1d1cd] bg-[#fdfbfa] px-3 text-sm text-[#27251e] placeholder:text-[#99968f] focus:border-[#016a71] focus:outline-none focus:ring-2 focus:ring-[#016a71]/10';
@@ -20,6 +21,8 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
   const [edits, setEdits] = useState<Partial<Record<Kind, Fields | null>>>({});
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [tests, setTests] = useState<Partial<Record<Kind, TestResult>>>({});
+  const testing = services.some(({ kind }) => tests[kind]?.pending);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -31,12 +34,37 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
 
   function update(kind: Kind, fields: Fields | null) {
     setError('');
+    setTests(prev => ({ ...prev, [kind]: undefined }));
     setEdits(prev => ({ ...prev, [kind]: fields }));
+  }
+
+  async function test(kind: Kind, fields: Fields) {
+    if (tests[kind]?.pending) return;
+    const show = (result: TestResult) => setTests(prev => ({ ...prev, [kind]: result }));
+    show({ pending: true });
+    try {
+      const result = await apiRequest<{ connected: boolean; image_url?: string }>(
+        endpoint + '/' + kind + '/test', { method: 'POST', body: JSON.stringify(fields) },
+      );
+      if (!result.connected) throw new Error('服务未返回有效结果。');
+      if (kind === 'image') {
+        if (!result.image_url) throw new Error('接口没有返回图片。');
+        const image = new Image();
+        image.referrerPolicy = 'no-referrer';
+        image.src = result.image_url;
+        await image.decode().catch(() => {
+          throw new Error('接口已响应，但图片无法加载，请检查返回的图片地址或格式。');
+        });
+      }
+      show({ preview: result.image_url });
+    } catch (err) {
+      show({ error: err instanceof Error ? err.message : '连接失败，请检查配置。' });
+    }
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (saving || !saved) return;
+    if (saving || testing || !saved) return;
     setError('');
     setSaving(true);
     try {
@@ -66,7 +94,7 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
     <Modal
       open
       title="API 设置"
-      description="支持 OpenAI 兼容接口。配置加密保存在当前浏览器中。"
+      description="仅支持 OpenAI 兼容接口。配置加密保存在当前浏览器中。"
       size="md"
       onClose={() => { if (!saving) onClose(); }}
       footer={
@@ -74,7 +102,7 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
           {error && <p role="alert" className="w-full text-xs text-[#9a3412]">{error}</p>}
           <Button variant="ghost" disabled={saving} onClick={onClose}>取消</Button>
           <Button type="submit" form="model-settings" loading={saving}
-            disabled={!saved || !Object.keys(edits).length}>保存设置</Button>
+            disabled={testing || !saved || !Object.keys(edits).length}>保存设置</Button>
         </>
       }
     >
@@ -89,22 +117,25 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
               : draft ?? empty;
             const keepKey = original.base_url && original.base_url === fields.base_url.trim();
             const editing = draft !== undefined && draft !== null;
+            const testResult = tests[kind];
+            const ready = fields.base_url.trim() && fields.model.trim() && (keepKey || fields.api_key.trim());
             return (
-              <fieldset key={kind} disabled={saving} aria-label={label + ' API'}
-                className="min-w-0 space-y-3 py-5 first:pt-0 last:pb-0">
+              <fieldset key={kind} disabled={saving || testResult?.pending} aria-label={label + ' API'}
+                className="min-w-0 space-y-2.5 py-4 first:pt-0 last:pb-0">
                 <div className="flex items-center gap-2">
                   <Icon className="h-4 w-4 shrink-0 text-[#016a71]" />
                   <h4 className="shrink-0 text-sm font-medium text-[#27251e]">{label} API</h4>
                   <span className="truncate">
-                    {draft === null || (!editing && !original.model)
-                      ? '默认 · ' + original.default_model
-                      : editing ? '待保存' : '自定义'}
+                    {draft === null && original.model ? '待清除' :
+                      editing ? '待保存' : original.model ? '已配置' : '未配置'}
                   </span>
                   {(original.model || editing) && (
                     <button type="button" className="ml-auto flex shrink-0 items-center gap-1 rounded px-1 py-1 hover:bg-[#ece8df] hover:text-[#016a71]"
                       onClick={() => update(kind, draft === null
                         ? { base_url: original.base_url, model: original.model, api_key: '' } : null)}>
-                      <RotateCcw className="h-3 w-3" />{draft === null ? '撤销' : '恢复默认'}
+                      {draft === null
+                        ? <><RotateCcw className="h-3 w-3" />撤销</>
+                        : <><Trash2 className="h-3 w-3" />清除</>}
                     </button>
                   )}
                 </div>
@@ -126,6 +157,24 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
                       onChange={e => update(kind, { ...fields, api_key: e.target.value })} />
                   </label>
                 </div>
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <Button variant="secondary" size="sm" loading={testResult?.pending}
+                    disabled={!ready} onClick={() => void test(kind, fields)}
+                    icon={<Zap className="h-3.5 w-3.5" />}>
+                    {testResult?.pending ? '测试中…' : '测试连接'}
+                  </Button>
+                  {testResult && !testResult.pending && !testResult.error && (
+                    <span role="status" className="inline-flex items-center gap-1 text-[#016a71]">
+                      <CheckCircle2 className="h-3.5 w-3.5" />连接成功
+                      {testResult.preview && <img src={testResult.preview} referrerPolicy="no-referrer"
+                        alt="生图测试结果" className="ml-1 h-9 w-9 rounded-md object-cover" />}
+                    </span>
+                  )}
+                  <span className="ml-auto text-[11px]">
+                    {kind === 'image' ? '将生成 1 张测试图，可能计费' : '将发送简短测试请求，可能计费'}
+                  </span>
+                </div>
+                {testResult?.error && <p role="alert" className="text-[#9a3412]">{testResult.error}</p>}
               </fieldset>
             );
           })}

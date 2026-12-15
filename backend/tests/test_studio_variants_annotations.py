@@ -13,7 +13,6 @@ from fake_llm import MockLLMClient
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.core.config import settings
 from app.core.llm import OpenAICompatibleLLMClient
 from app.modules.studio import service
 
@@ -54,8 +53,7 @@ def _generate(client: TestClient, **overrides: Any) -> dict[str, Any]:
 
 
 @pytest.fixture()
-def article_path(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.setattr(settings, "LLM_MODE", "mock")
+def article_path(client: TestClient) -> str:
     return f"{STUDIO}/articles/{_generate(client)['id']}"
 
 
@@ -286,9 +284,8 @@ def test_annotation_create_list_validate_and_delete(client: TestClient, article_
 
 
 def test_annotations_work_on_an_article_created_before_variants(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+    client: TestClient,
 ) -> None:
-    monkeypatch.setattr(settings, "LLM_MODE", "mock")
     legacy_id = _ok(client.get("/api/v1/articles"))["items"][0]["id"]
     path = f"{STUDIO}/articles/{legacy_id}"
     original = "值得注意的是，我们记录了原始数据。[1]"

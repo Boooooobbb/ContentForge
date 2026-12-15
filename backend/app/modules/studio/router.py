@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.image_gen import get_image_config_status
+from app.core.image_gen import decode_image, get_image_config_status
+from app.core.models import RuntimeKV
 from app.core.responses import ok
 from app.modules.studio import service
 from app.modules.studio.schemas import (
@@ -145,10 +146,26 @@ def list_article_images(
     return ok(service.list_article_images(db, article_id))
 
 
+@router.get("/articles/{article_id}/images/{image_id}")
+def read_generated_image(article_id: int, image_id: str, db: DbSession) -> Response:
+    row = db.get(RuntimeKV, f"ai_image:{article_id}:{image_id}")
+    if not row:
+        raise HTTPException(404, "图片不存在。")
+    mime, content = decode_image(row.value["data"])
+    return Response(content, media_type=mime, headers={
+        "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff",
+    })
+
+
 @router.post("/generate-image")
 async def generate_studio_image(
+    request: Request,
     payload: StudioImageGenerateRequest,
     db: DbSession,
 ) -> dict[str, Any]:
-    """Generate a placeholder or real AI illustration for Studio articles."""
-    return ok(await service.generate_studio_image(db, payload))
+    """Generate an AI illustration for Studio articles."""
+    asset_base = (
+        str(request.url_for("list_article_images", article_id=payload.article_id))
+        if payload.article_id else ""
+    )
+    return ok(await service.generate_studio_image(db, payload, asset_base=asset_base))

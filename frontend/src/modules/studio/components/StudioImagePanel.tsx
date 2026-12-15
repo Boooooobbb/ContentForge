@@ -118,34 +118,14 @@ export function StudioImagePanel({
 
   return (
     <div className="space-y-4">
-      {/* Pluggable API Status Note */}
-      <div className="rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <ImagePlus className="h-3.5 w-3.5 text-[#72706b]" />
-            <span className="text-[12px] font-medium text-[#27251e]">
-              {isLiveApi
-                ? `生图模型 · ${imageConfig?.model || '已接入'}`
-                : '未配置生图 API'}
-            </span>
-          </div>
-          <span
-            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-              isLiveApi
-                ? 'bg-[#016a71] text-[#faf8f5]'
-                : 'border border-[#d1d1cd] bg-[#f4f1ea] text-[#72706b]'
-            }`}
-          >
-            {isLiveApi ? '真实出图' : '占位图'}
-          </span>
-        </div>
-        <p className="mt-1.5 text-[11px] font-normal leading-[1.5] text-[#92918b]">
-          {isLiveApi
-            ? '当前已接入真实生图接口，生成后可一键插入正文与导出。'
-            : '可在侧栏底部的设置中添加生图 API。'}
-        </p>
-      </div>
+      <button type="button" onClick={() => window.dispatchEvent(new Event('contentforge:open-settings'))}
+        className="flex w-full items-center gap-2 rounded-xl border border-[#e5e3de] bg-[#fdfbfa] p-3 text-left text-xs hover:border-[#016a71]/50">
+        <ImagePlus className="h-4 w-4 shrink-0 text-[#016a71]" />
+        <span className="min-w-0 flex-1 truncate">{isLiveApi ? imageConfig?.model : '未配置生图 API'}</span>
+        <span className="text-[#016a71]">{isLiveApi ? '设置' : '去配置'}</span>
+      </button>
 
+      {isLiveApi && <>
       {/* Prompt Builder Presets */}
       <div className="space-y-2 rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5">
         <div className="flex items-center justify-between gap-2">
@@ -246,6 +226,7 @@ export function StudioImagePanel({
         </Button>
       </div>
 
+      </>}
       {/* Per-article Generated Images */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
@@ -257,7 +238,7 @@ export function StudioImagePanel({
 
         {images.length === 0 ? (
           <div className="rounded-[12px] border border-dashed border-[#d1d1cd] bg-[#fdfbfa] px-3.5 py-5 text-center text-[12px] font-normal text-[#92918b]">
-            尚未生成配图，生成后可一键插入到文首或当前光标位置。
+            尚未生成配图。
           </div>
         ) : (
           <div className="space-y-3">
@@ -279,7 +260,7 @@ export function StudioImagePanel({
                       {img.aspect_ratio} · {img.alt_text}
                     </span>
                     <span className="rounded-full border border-[#d1d1cd] bg-[#faf8f5] px-2 py-0.5 text-[10px]">
-                      {img.is_placeholder ? '占位预览' : img.provider}
+                      {img.provider}
                     </span>
                   </div>
 

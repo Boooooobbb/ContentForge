@@ -20,7 +20,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import RuntimeKV
 from app.core.responses import ok
@@ -43,22 +42,6 @@ _current: ContextVar[dict[str, Provider] | None] = ContextVar("model_settings", 
 
 def custom_provider(kind: str) -> Provider | None:
     return (_current.get() or {}).get(kind)
-
-
-def _default_image() -> Provider | None:
-    if (
-        settings.IMAGE_MODE.strip().lower() in {"openai", "openai_compatible", "live"}
-        and settings.IMAGE_API_KEY.strip()
-        and settings.IMAGE_BASE_URL.strip()
-    ):
-        return Provider(
-            settings.IMAGE_BASE_URL, settings.IMAGE_MODEL.strip(), settings.IMAGE_API_KEY
-        )
-    return None
-
-
-def image_provider() -> Provider | None:
-    return custom_provider("image") or _default_image()
 
 
 @lru_cache(maxsize=8)
@@ -183,31 +166,56 @@ router = APIRouter(dependencies=[Depends(use_providers)])
 @router.get("/models")
 def read_models(response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "private, no-store"
-    image = _default_image()
-    defaults = {
-        "writing": settings.LLM_MODEL if settings.LLM_API_KEY.strip() else "未配置",
-        "image": (image.model or "已配置") if image else "占位图",
-    }
     result = {}
-    for kind, default in defaults.items():
+    for kind in _LABELS:
         custom = custom_provider(kind)
         result[kind] = {
-            "default_model": default,
             "base_url": custom.base_url if custom else "",
             "model": custom.model if custom else "",
         }
     return ok(result)
 
 
-@router.patch("/models")
-async def save_models(request: Request, response: Response, db: DbSession) -> dict[str, Any]:
+async def _read_json(request: Request) -> Any:
     # Parse locally so validation failures never echo input secrets.
     if request.headers.get("content-type", "").split(";")[0] != "application/json":
         raise HTTPException(415, "请提交 JSON 配置。")
     try:
-        changes = await request.json()
+        return await request.json()
     except ValueError as exc:
         raise HTTPException(400, "配置格式错误。") from exc
+
+
+@router.post("/models/{kind}/test")
+async def test_model(kind: str, request: Request, response: Response) -> dict[str, Any]:
+    """Exercise the same adapters as Studio with a fixed prompt and no persistence."""
+    from app.core.image_gen import get_image_generator_client
+    from app.core.llm import get_llm_client
+
+    if kind not in _LABELS:
+        raise HTTPException(404, "未知的 API 类型。")
+    candidate = _validate(kind, await _read_json(request))
+    response.headers["Cache-Control"] = "private, no-store"
+    token = _current.set({kind: candidate})
+    try:
+        if kind == "writing":
+            await get_llm_client().test_connection()
+            return ok({"connected": True})
+        result = await get_image_generator_client().generate_image(
+            prompt="A single green leaf on a plain white background, no text",
+            aspect_ratio="1:1",
+            style="editorial_minimal",
+            usage="inline",
+            alt_text="连接测试",
+        )
+        return ok({"connected": True, "image_url": result["image_url"]})
+    finally:
+        _current.reset(token)
+
+
+@router.patch("/models")
+async def save_models(request: Request, response: Response, db: DbSession) -> dict[str, Any]:
+    changes = await _read_json(request)
     if not isinstance(changes, dict) or not changes or changes.keys() - _LABELS.keys():
         raise HTTPException(400, "请选择写作或生图 API。")
     updates = {k: _validate(k, v) if v is not None else None for k, v in changes.items()}

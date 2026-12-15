@@ -22,7 +22,7 @@
 如需扩展以下文件，请按 [`CONTRIBUTING.md`](../CONTRIBUTING.md) 走轻量 RFC 与前置 `feat(core)` PR，经 `@tech-lead` 审阅合入。
 
 - **后端共享层（`backend/app/core/`）**：
-  - `app.core.config`：`settings`（`DATABASE_URL`、`LLM_MODE`、`DEFAULT_IP_NAME`、`DEFAULT_IP_KEYWORDS` 等）
+  - `app.core.config`：`settings`（`DATABASE_URL`、`DEFAULT_IP_NAME`、`DEFAULT_IP_KEYWORDS` 等）
   - `app.core.database`：`Base`、`get_db`、`SessionLocal`、`init_db`
   - `app.core.models`：`Source`、`Material`、`TopicBriefing`、`TopicMaterialLink`、`Template`、`Article`
   - `app.core.responses`：`ApiResponse`、`ok`、`SourceType`、`TopicStatus`、`TemplateCategory`、`TemplateStatus`、`ArticleStatus`、`SelfRating`

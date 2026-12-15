@@ -13,7 +13,6 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core import image_gen
-from app.core.config import settings
 from app.core.database import Base
 from app.core.models import Article
 from app.main import health_check
@@ -52,22 +51,18 @@ def db_session() -> Generator[Session, None, None]:
         engine.dispose()
 
 
-def test_placeholder_image_generation_and_persistence(
+def test_unconfigured_image_generation_is_blocked(
     db_session: Session,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(settings, "IMAGE_MODE", "placeholder")
-    monkeypatch.setattr(settings, "IMAGE_API_KEY", "")
-    monkeypatch.setattr(settings, "IMAGE_BASE_URL", "")
 
     cfg_resp = studio_router.get_studio_image_config()
     assert cfg_resp["code"] == 0
-    assert cfg_resp["data"]["mode"] == "placeholder"
+    assert cfg_resp["data"]["mode"] == "unconfigured"
     assert cfg_resp["data"]["configured"] is False
     assert len(cfg_resp["data"]["supported_ratios"]) >= 4
 
     health = health_check()["data"]
-    assert health["image_mode"] == "placeholder"
+    assert health["image_mode"] == "unconfigured"
     assert health["image_configured"] is False
 
     article = db_session.query(Article).first()
@@ -81,16 +76,10 @@ def test_placeholder_image_generation_and_persistence(
         usage="cover",
         alt_text="公众号封面配图",
     )
-    generated = _run_coro(studio_service.generate_studio_image(db_session, req))
-    assert generated["provider"] == "placeholder"
-    assert generated["is_placeholder"] is True
-    assert generated["image_url"].startswith("data:image/svg+xml;base64,")
-    assert generated["markdown_snippet"].startswith("![公众号封面配图](data:image/svg+xml;base64,")
-    assert generated["width"] == 1200 and generated["height"] == 510
-
-    gallery = studio_service.list_article_images(db_session, article.id)
-    assert len(gallery) == 1
-    assert gallery[0]["id"] == generated["id"]
+    with pytest.raises(HTTPException) as missing:
+        _run_coro(studio_service.generate_studio_image(db_session, req))
+    assert missing.value.status_code == 503
+    assert studio_service.list_article_images(db_session, article.id) == []
 
     # Reject unsupported style/ratio cleanly
     with pytest.raises(HTTPException) as bad_ratio:
@@ -134,7 +123,7 @@ def test_openai_compatible_image_client_and_wechat_html_images(
             json={
                 "data": [
                     {
-                        "b64_json": "AAAA",
+                        "b64_json": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
                         "revised_prompt": "refined prompt",
                     }
                 ]
@@ -157,8 +146,8 @@ def test_openai_compatible_image_client_and_wechat_html_images(
             alt_text="工作流示意",
         )
     )
-    assert res["is_placeholder"] is False
-    assert res["image_url"] == "data:image/png;base64,AAAA"
+    assert res["image_url"].startswith("data:image/png;base64,iVBOR")
+    assert fake.calls[0]["json"]["size"] == "1536x1024"
     assert fake.calls[0]["url"] == "https://api.example.com/v1/images/generations"
     assert fake.calls[0]["json"]["model"] == "gpt-image-1"
 

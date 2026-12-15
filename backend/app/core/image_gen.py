@@ -1,14 +1,12 @@
-"""Pluggable AI image generation abstraction (placeholder now, OpenAI-compatible API later)."""
+"""OpenAI-compatible image generation with browser-supplied credentials."""
 
 from __future__ import annotations
 
 import base64
-import html as html_lib
+import binascii
 import json
-import logging
 import re
 import uuid
-from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from typing import Any
 
@@ -16,9 +14,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.core.config import settings
-from app.core.model_settings import image_provider, model_http_client
-
-logger = logging.getLogger(__name__)
+from app.core.model_settings import custom_provider, model_http_client
 
 SUPPORTED_IMAGE_RATIOS: dict[str, dict[str, Any]] = {
     "2.35:1": {
@@ -79,6 +75,20 @@ def is_safe_image_url(url: str) -> bool:
     return bool(_SAFE_IMAGE_URL_RE.match((url or "").strip()))
 
 
+def decode_image(encoded: str) -> tuple[str, bytes]:
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(502, "生图接口返回的图片编码无效。") from exc
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png", data
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg", data
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp", data
+    raise HTTPException(502, "生图接口未返回 PNG、JPEG 或 WebP 图片。")
+
+
 def _normalize_images_endpoint(base_url: str) -> str:
     cleaned = (base_url or "").strip().rstrip("/")
     if not cleaned:
@@ -88,122 +98,8 @@ def _normalize_images_endpoint(base_url: str) -> str:
     return f"{cleaned}/images/generations"
 
 
-def _build_placeholder_svg_data_url(
-    *,
-    prompt: str,
-    style_label: str,
-    ratio_label: str,
-    width: int,
-    height: int,
-) -> str:
-    compact_prompt = re.sub(r"\s+", " ", (prompt or "").strip())
-    line1 = compact_prompt[:34]
-    line2 = compact_prompt[34:68] + ("…" if len(compact_prompt) > 68 else "")
-
-    escaped_title = html_lib.escape(line1 or "AI 配图概念预览")
-    escaped_sub = html_lib.escape(line2)
-    escaped_meta = html_lib.escape(f"{ratio_label} · {style_label}")
-    escaped_badge = html_lib.escape("AI 生图占位预览 · 接入生图 API 后自动出图")
-
-    svg_width = width
-    svg_height = height
-    cx = svg_width // 2
-    cy = svg_height // 2
-    accent_y = max(44, int(svg_height * 0.14))
-
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{svg_width}" height="{svg_height}" '
-        f'viewBox="0 0 {svg_width} {svg_height}" role="img" aria-label="{escaped_title}">'
-        f'<rect width="{svg_width}" height="{svg_height}" fill="#f4f1ea" />'
-        f'<rect x="24" y="24" width="{svg_width - 48}" height="{svg_height - 48}" rx="18" '
-        f'fill="#fdfbfa" stroke="#d1d1cd" stroke-width="2" />'
-        f'<line x1="64" y1="{accent_y}" x2="{svg_width - 64}" y2="{accent_y}" '
-        f'stroke="#e5e3de" stroke-width="1.5" />'
-        f'<circle cx="{svg_width - 92}" cy="{svg_height - 92}" r="42" fill="#ece8df" />'
-        f'<circle cx="{svg_width - 118}" cy="{svg_height - 112}" r="22" fill="#016a71" fill-opacity="0.14" />'
-        f'<text x="64" y="{accent_y - 16}" fill="#016a71" font-family="system-ui,sans-serif" '
-        f'font-size="18" font-weight="500">{escaped_badge}</text>'
-        f'<text x="{cx}" y="{cy - 18}" text-anchor="middle" fill="#27251e" '
-        f'font-family="system-ui,sans-serif" font-size="30" font-weight="500">{escaped_title}</text>'
-        + (
-            f'<text x="{cx}" y="{cy + 26}" text-anchor="middle" fill="#72706b" '
-            f'font-family="system-ui,sans-serif" font-size="22">{escaped_sub}</text>'
-            if escaped_sub
-            else ""
-        )
-        + f'<text x="64" y="{svg_height - 54}" fill="#92918b" font-family="system-ui,sans-serif" '
-        f'font-size="18">{escaped_meta}</text>'
-        "</svg>"
-    )
-    encoded = base64.b64encode(svg.encode("utf-8")).decode("ascii")
-    return f"data:image/svg+xml;base64,{encoded}"
-
-
-class ImageGeneratorClient(ABC):
-    """Abstract interface for AI article illustration / cover generation."""
-
-    @abstractmethod
-    async def generate_image(
-        self,
-        *,
-        prompt: str,
-        style: str,
-        aspect_ratio: str,
-        usage: str,
-        alt_text: str,
-    ) -> dict[str, Any]:
-        """Generate a cover or inline illustration and return structured metadata."""
-
-
-class PlaceholderImageClient(ImageGeneratorClient):
-    """Zero-dependency placeholder image generator until an external image API is connected."""
-
-    async def generate_image(
-        self,
-        *,
-        prompt: str,
-        style: str,
-        aspect_ratio: str,
-        usage: str,
-        alt_text: str,
-    ) -> dict[str, Any]:
-        ratio_cfg = SUPPORTED_IMAGE_RATIOS[aspect_ratio]
-        style_cfg = SUPPORTED_IMAGE_STYLES[style]
-        width = int(ratio_cfg["width"])
-        height = int(ratio_cfg["height"])
-
-        resolved_alt = (alt_text or prompt).strip()[:80] or "文章配图"
-        revised_prompt = f"{prompt.strip()} ({style_cfg['prompt_suffix']})"
-        data_url = _build_placeholder_svg_data_url(
-            prompt=prompt,
-            style_label=style_cfg["label"],
-            ratio_label=ratio_cfg["label"],
-            width=width,
-            height=height,
-        )
-        clean_alt_md = resolved_alt.replace("[", "").replace("]", "")
-
-        return {
-            "id": f"img_{uuid.uuid4().hex[:10]}",
-            "provider": "placeholder",
-            "is_placeholder": True,
-            "image_url": data_url,
-            "prompt": prompt.strip(),
-            "revised_prompt": revised_prompt,
-            "style": style,
-            "aspect_ratio": aspect_ratio,
-            "usage": usage,
-            "width": width,
-            "height": height,
-            "alt_text": resolved_alt,
-            "markdown_snippet": f"![{clean_alt_md}]({data_url})",
-            "notice": "当前处于生图 API 预留占位模式；待填入专门生图 API 后将自动替换为真实高清配图。",
-            "created_at": datetime.now(UTC).isoformat(),
-        }
-
-
-class OpenAICompatibleImageClient(ImageGeneratorClient):
-    """Real OpenAI-compatible `/images/generations` client ready for future image provider."""
+class OpenAICompatibleImageClient:
+    """OpenAI-compatible image generation client."""
 
     def __init__(
         self,
@@ -234,7 +130,7 @@ class OpenAICompatibleImageClient(ImageGeneratorClient):
         if not self.api_key or not endpoint:
             raise HTTPException(
                 status_code=503,
-                detail="生图接口尚未完整配置 IMAGE_API_KEY 与 IMAGE_BASE_URL。",
+                detail="请先在侧栏设置中配置生图 API。",
             )
 
         composed_prompt = f"{prompt.strip()}. Style: {style_cfg['prompt_suffix']}."
@@ -245,7 +141,11 @@ class OpenAICompatibleImageClient(ImageGeneratorClient):
         payload: dict[str, Any] = {
             "prompt": composed_prompt,
             "n": 1,
-            "size": ratio_cfg["openai_size"],
+            "size": (
+                "1536x1024"
+                if "gpt-image" in self.model.lower() and aspect_ratio != "1:1"
+                else ratio_cfg["openai_size"]
+            ),
         }
         if self.model:
             payload["model"] = self.model
@@ -284,19 +184,21 @@ class OpenAICompatibleImageClient(ImageGeneratorClient):
         first = items[0]
         raw_url = str(first.get("url") or "").strip()
         b64_json = str(first.get("b64_json") or "").strip()
-        if raw_url and is_safe_image_url(raw_url):
-            final_url = raw_url
-        elif b64_json:
-            final_url = f"data:image/png;base64,{b64_json}"
+        if raw_url.startswith("data:image/") and ";base64," in raw_url:
+            b64_json = raw_url.split(",", 1)[1]
+        if b64_json:
+            mime, _ = decode_image(b64_json)
+            final_url = f"data:{mime};base64,{b64_json}"
+        elif raw_url.startswith(("https://", "http://")) and is_safe_image_url(raw_url):
+            final_url = raw_url.replace("(", "%28").replace(")", "%29")
         else:
             raise HTTPException(status_code=502, detail="生图接口返回的图片地址不可用。")
 
         resolved_alt = (alt_text or prompt).strip()[:80] or "AI 生成配图"
         clean_alt_md = resolved_alt.replace("[", "").replace("]", "")
         return {
-            "id": f"img_{uuid.uuid4().hex[:10]}",
+            "id": f"img_{uuid.uuid4().hex}",
             "provider": self.model or "openai_compatible",
-            "is_placeholder": False,
             "image_url": final_url,
             "prompt": prompt.strip(),
             "revised_prompt": str(first.get("revised_prompt") or composed_prompt),
@@ -307,32 +209,28 @@ class OpenAICompatibleImageClient(ImageGeneratorClient):
             "height": int(ratio_cfg["height"]),
             "alt_text": resolved_alt,
             "markdown_snippet": f"![{clean_alt_md}]({final_url})",
-            "notice": None,
             "created_at": datetime.now(UTC).isoformat(),
         }
 
 
 def get_image_config_status() -> dict[str, Any]:
     """Return non-secret image generation mode & supported presets."""
-    provider = image_provider()
+    provider = custom_provider("image")
     return {
-        "mode": "openai_compatible" if provider else "placeholder",
+        "mode": "openai_compatible" if provider else "unconfigured",
         "configured": provider is not None,
         "model": provider.model if provider else "",
         "supported_ratios": [
-            {"value": key, "label": cfg["label"]}
-            for key, cfg in SUPPORTED_IMAGE_RATIOS.items()
+            {"value": key, "label": cfg["label"]} for key, cfg in SUPPORTED_IMAGE_RATIOS.items()
         ],
         "supported_styles": [
-            {"value": key, "label": cfg["label"]}
-            for key, cfg in SUPPORTED_IMAGE_STYLES.items()
+            {"value": key, "label": cfg["label"]} for key, cfg in SUPPORTED_IMAGE_STYLES.items()
         ],
     }
 
 
-def get_image_generator_client() -> ImageGeneratorClient:
-    """Return configured image client or clean placeholder client when API is unassigned."""
-    provider = image_provider()
+def get_image_generator_client() -> OpenAICompatibleImageClient:
+    provider = custom_provider("image")
     if provider:
         return OpenAICompatibleImageClient(
             api_key=provider.api_key,
@@ -340,4 +238,4 @@ def get_image_generator_client() -> ImageGeneratorClient:
             model=provider.model,
             timeout=settings.IMAGE_TIMEOUT_SECONDS,
         )
-    return PlaceholderImageClient()
+    raise HTTPException(503, "请先在侧栏设置中配置生图 API。")

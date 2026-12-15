@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core import llm
-from app.core.config import settings
 from app.main import app
 from app.modules.templates import service
 
@@ -21,11 +20,11 @@ IMAGE = {
 }
 
 
-def test_independent_browser_settings(client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(settings, "LLM_MODEL", "default-model")
-    monkeypatch.setattr(settings, "LLM_MODE", "openai")
-    monkeypatch.setattr(settings, "IMAGE_MODE", "placeholder")
+def test_independent_browser_settings(client: TestClient):
     before = client.get(URL).json()
+    assert before["data"] == {k: {"base_url": "", "model": ""} for k in ("writing", "image")}
+    assert client.get("/api/v1/health").json()["data"]["llm_configured"] is False
+    assert client.get("/api/v1/studio/image-config").json()["data"]["configured"] is False
     saved = client.patch(URL, json={"writing": TEXT, "image": IMAGE})
     assert saved.status_code == 200
     assert "HttpOnly" in saved.headers["set-cookie"]
@@ -39,11 +38,11 @@ def test_independent_browser_settings(client: TestClient, monkeypatch: pytest.Mo
     other = TestClient(app)
     try:
         assert other.get(URL).json() == before
-        assert other.get("/api/v1/health").json()["data"]["llm_model"] == "default-model"
+        assert other.get("/api/v1/health").json()["data"]["llm_model"] is None
     finally:
         other.close()
     assert client.patch(URL, json={"writing": None}).is_success
-    assert client.get("/api/v1/health").json()["data"]["llm_model"] == "default-model"
+    assert client.get("/api/v1/health").json()["data"]["llm_model"] is None
     assert client.get("/api/v1/studio/image-config").json()["data"]["model"] == "painter"
     assert client.patch(URL, json={"image": None}).is_success
     assert client.get(URL).json() == before
@@ -124,14 +123,73 @@ def test_provider_requests(client: TestClient, monkeypatch: pytest.MonkeyPatch):
         ("writer.example", "/v1/chat/completions", "Bearer test-text-key", "writer-2"),
         ("images.example", "/v1/images/generations", "Bearer test-image-key", "painter"),
     ]
+    draft_test = {**TEXT, "model": "writer-test", "api_key": ""}
+    result = client.post(f"{URL}/writing/test", json=draft_test)
+    assert result.json()["data"]["connected"]
+    assert calls[-1][2:] == ("Bearer test-text-key", "writer-test")
+    assert client.get(URL).json()["data"]["writing"]["model"] == "writer-2"
+    assert (
+        client.post(
+            f"{URL}/writing/test", json={**draft_test, "base_url": IMAGE["base_url"]}
+        ).status_code
+        == 400
+    )
     resolve("127.0.0.1")
     assert (
         client.post("/api/v1/studio/generate-image", json={"prompt": "测试配图"}).status_code == 400
     )
-    assert len(calls) == 2
+    assert len(calls) == 3
 
 
 def test_weekly_review_remains(client: TestClient):
     assert "/api/v1/articles/weekly-target" not in app.openapi()["paths"]
     assert "weekly_target" not in client.get("/api/v1/articles").json()["data"]["meta"]
     assert client.get("/api/v1/articles/weekly-review").is_success
+
+
+def test_tests_before_saving_and_article_asset(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    calls = []
+
+    async def send(self, request):
+        body = json.loads(request.content)
+        calls.append(body)
+        if request.headers["authorization"] != "Bearer test-image-key":
+            return httpx.Response(
+                401, json={"error": {"message": request.headers["authorization"]}}
+            )
+        if body["model"] == "invalid":
+            return httpx.Response(200, json={"data": [{"b64_json": "not-an-image"}]})
+        return httpx.Response(200, json={"data": [{"b64_json": png}]})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443))],
+    )
+    image_id = client.get("/api/v1/articles").json()["data"]["items"][0]["id"]
+    gallery = f"/api/v1/studio/articles/{image_id}/images"
+    before = client.get(gallery).json()
+    fail = client.post(f"{URL}/writing/test", json=TEXT)
+    assert fail.status_code == 502 and "401" in fail.text and TEXT["api_key"] not in fail.text
+    bad = client.post(f"{URL}/image/test", json={**IMAGE, "model": "invalid"})
+    assert bad.status_code == 502
+    preview = client.post(f"{URL}/image/test", json=IMAGE)
+    assert preview.json()["data"]["image_url"] == "data:image/png;base64," + png
+    assert calls[-1]["size"] == "1024x1024" and calls[-1]["n"] == 1
+    assert client.get(gallery).json() == before
+    assert client.get(URL).json()["data"]["image"]["model"] == ""
+    payload = {"prompt": "一座山", "article_id": image_id}
+    assert client.post("/api/v1/studio/generate-image", json=payload).status_code == 503
+    assert client.patch(URL, json={"image": IMAGE}).is_success
+    generated = client.post("/api/v1/studio/generate-image", json=payload)
+    assert generated.is_success, generated.text
+    result = generated.json()["data"]
+    assert png not in generated.text
+    assert result["image_url"] in result["markdown_snippet"]
+    assert client.get(gallery).json()["data"][0] == result
+    asset = client.get(result["image_url"])
+    assert asset.headers["content-type"] == "image/png"
+    assert asset.content.startswith(b"\x89PNG")
+    assert len(calls) == 4

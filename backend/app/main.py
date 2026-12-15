@@ -49,15 +49,13 @@ app.add_middleware(
 def health_check() -> dict[str, Any]:
     """Liveness and runtime mode probe."""
     custom = custom_provider("writing")
-    mode = "openai" if custom else settings.LLM_MODE.strip().lower()
-    is_live_llm = mode in {"openai", "deepseek"}
     image_status = get_image_config_status()
     return ok(
         {
             "status": "ok",
-            "llm_mode": mode,
-            "llm_model": custom.model if custom else settings.LLM_MODEL if is_live_llm else None,
-            "llm_configured": bool(custom) or (is_live_llm and bool(settings.LLM_API_KEY.strip())),
+            "llm_mode": "openai" if custom else "unconfigured",
+            "llm_model": custom.model if custom else None,
+            "llm_configured": bool(custom),
             "image_mode": image_status["mode"],
             "image_configured": image_status["configured"],
             "database": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgres",

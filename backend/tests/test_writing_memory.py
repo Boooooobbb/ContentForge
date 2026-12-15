@@ -1,6 +1,5 @@
 """Integration coverage for selected draft -> publication -> next draft."""
 
-from app.core.config import settings
 from app.core.prompts import build_variant_prompt
 from app.core.writing_memory import RULES, analyze
 
@@ -13,8 +12,7 @@ def ok(response):
     return response.json()["data"]
 
 
-def test_publication_memory(client, monkeypatch):
-    monkeypatch.setattr(settings, "LLM_MODE", "mock")
+def test_publication_memory(client):
     ctx = ok(client.get(f"{BASE}/studio/context"))
     params = {
         "topic_id": ctx["topic"]["id"],

@@ -45,15 +45,7 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "ContentForge API"
     DATABASE_URL: str = Field(default_factory=_resolve_default_database_url)
-    LLM_MODE: str = "openai"  # "openai" | "deepseek"
-    LLM_API_KEY: str = ""
-    LLM_BASE_URL: str = "https://api.openai.com/v1"
-    LLM_MODEL: str = "gpt-4o-mini"
     LLM_TIMEOUT_SECONDS: float = 120.0
-    IMAGE_MODE: str = "placeholder"  # "placeholder" | "openai_compatible"
-    IMAGE_API_KEY: str = ""
-    IMAGE_BASE_URL: str = ""
-    IMAGE_MODEL: str = ""
     IMAGE_TIMEOUT_SECONDS: float = 90.0
     CRON_SECRET: str = ""
     CORS_ORIGINS: Annotated[list[str], NoDecode] = [

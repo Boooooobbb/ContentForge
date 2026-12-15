@@ -91,6 +91,11 @@ export function AppShell({ children }: AppShellProps) {
   }, [isStudio]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => {
+    const open = () => setSettingsOpen(true);
+    window.addEventListener('contentforge:open-settings', open);
+    return () => window.removeEventListener('contentforge:open-settings', open);
+  }, []);
   const [health, setHealth] = useState<HealthState>({
     checking: true,
     online: false,
@@ -149,8 +154,8 @@ export function AppShell({ children }: AppShellProps) {
     : !health.online
       ? '后端未连接'
       : health.llmConfigured === false
-        ? '模型配置不完整'
-        : `服务就绪 · ${health.llmModel || health.llmMode || '在线'}`;
+        ? '未配置写作 API'
+        : `写作 · ${health.llmModel || health.llmMode || '在线'}`;
 
   const statusTooltip = health.checking
     ? '正在检测后端服务与模型状态'

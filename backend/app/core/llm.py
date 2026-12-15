@@ -396,7 +396,7 @@ def _clamp_cluster_count(max_clusters: Any) -> int:
 def _normalize_chat_endpoint(base_url: str) -> str:
     cleaned = (base_url or "").strip().rstrip("/")
     if not cleaned:
-        cleaned = "https://api.openai.com/v1"
+        raise HTTPException(400, "请填写写作 API 地址。")
     if cleaned.endswith("/chat/completions"):
         return cleaned
     return f"{cleaned}/chat/completions"
@@ -411,25 +411,6 @@ def _is_reasoning_model(model: str) -> bool:
         or "r1" in lowered
         or lowered.startswith(("o1", "o3", "o4-mini"))
     )
-
-
-def _extract_upstream_error_detail(response: httpx.Response) -> str:
-    try:
-        payload = response.json()
-    except Exception:  # noqa: BLE001
-        text = (response.text or "").strip()
-        return text[:180] if text else f"HTTP {response.status_code}"
-
-    if isinstance(payload, dict):
-        err = payload.get("error")
-        if isinstance(err, dict):
-            msg = str(err.get("message") or "").strip()
-            if msg:
-                return msg[:180]
-        msg = str(payload.get("message") or payload.get("detail") or "").strip()
-        if msg:
-            return msg[:180]
-    return f"HTTP {response.status_code}"
 
 
 def _translate_llm_error(
@@ -470,14 +451,9 @@ def _translate_llm_error(
                 status_code=502,
                 detail="模型请求触发频率或并发限制（HTTP 429），请稍等片刻后重试。",
             )
-        upstream_msg = (
-            "请检查写作 API 设置。"
-            if custom_provider("writing")
-            else _extract_upstream_error_detail(exc.response)
-        )
         return HTTPException(
             status_code=502,
-            detail=f"模型接口返回异常（HTTP {status}）：{upstream_msg}",
+            detail=f"模型接口返回异常（HTTP {status}），请检查写作 API 设置。",
         )
 
     if isinstance(exc, httpx.RequestError):
@@ -549,6 +525,18 @@ class OpenAICompatibleLLMClient(LLMClient):
         self.model = model.strip()
         self.timeout = timeout
 
+    async def test_connection(self) -> None:
+        try:
+            result = await self._call_json(
+                "Return only a JSON object.", 'Reply with {"ok":true}.', max_tokens=512
+            )
+            if not result:
+                raise ValueError("empty test response")
+        except Exception as exc:
+            raise _translate_llm_error(
+                exc, model=self.model, base_url=self.base_url, timeout=self.timeout
+            ) from exc
+
     async def _call_json(
         self,
         system_prompt: str,
@@ -559,7 +547,7 @@ class OpenAICompatibleLLMClient(LLMClient):
         if not self.api_key:
             raise HTTPException(
                 status_code=503,
-                detail="请在侧栏设置中填写写作 API，或配置 LLM_API_KEY。",
+                detail="请先在侧栏设置中配置写作 API。",
             )
 
         endpoint = _normalize_chat_endpoint(self.base_url)
@@ -959,22 +947,10 @@ class OpenAICompatibleLLMClient(LLMClient):
             ) from exc
 
 
-def get_llm_client() -> LLMClient:
-    """Return the configured LLM client (OpenAI-compatible or DeepSeek)."""
-    custom = custom_provider("writing")
-    if custom:
-        return OpenAICompatibleLLMClient(
-            custom.api_key, custom.base_url, custom.model, settings.LLM_TIMEOUT_SECONDS
-        )
-    mode = settings.LLM_MODE.strip().lower()
-    if mode in {"openai", "deepseek"}:
-        base_url = settings.LLM_BASE_URL.strip()
-        if mode == "deepseek" and base_url.rstrip("/") == "https://api.openai.com/v1":
-            base_url = "https://api.deepseek.com/v1"
-        return OpenAICompatibleLLMClient(
-            api_key=settings.LLM_API_KEY,
-            base_url=base_url,
-            model=settings.LLM_MODEL,
-            timeout=settings.LLM_TIMEOUT_SECONDS,
-        )
-    raise HTTPException(status_code=503, detail="请将 LLM_MODE 配置为 openai 或 deepseek。")
+def get_llm_client() -> OpenAICompatibleLLMClient:
+    provider = custom_provider("writing")
+    if not provider:
+        raise HTTPException(503, "请先在侧栏设置中配置写作 API。")
+    return OpenAICompatibleLLMClient(
+        provider.api_key, provider.base_url, provider.model, settings.LLM_TIMEOUT_SECONDS
+    )

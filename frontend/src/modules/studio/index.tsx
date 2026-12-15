@@ -226,7 +226,7 @@ export function StudioPage() {
     useState<boolean>(false);
   const [focusAnnotationsDrawerOpen, setFocusAnnotationsDrawerOpen] = useState(false);
 
-  // AI Image generation state (placeholder or connected real API)
+  // AI image generation
   const [imageConfig, setImageConfig] = useState<StudioImageConfig | null>(
     () => initialCache?.ctx.image_config ?? null,
   );
@@ -1041,10 +1041,8 @@ export function StudioPage() {
       invalidateCache('studio:');
       setArticleImages((prev) => [res.data, ...prev]);
       setFeedback({
-        variant: res.data.is_placeholder ? 'info' : 'success',
-        message: res.data.is_placeholder
-          ? '已生成 AI 占位配图，可直接插入正文预览效果（后续接真图 API 自动替换出图）。'
-          : '配图生成完成，可一键插入到文首或正文光标处。',
+        variant: 'success',
+        message: '配图生成完成，可插入文首或正文光标处。',
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '生成配图失败';

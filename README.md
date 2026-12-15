@@ -5,7 +5,7 @@
 
 面向公众号与深度图文创作者的一体化每日图文写作工作台（基于《[图文线中台-流程与功能.pdf](./图文线中台-流程与功能.pdf)》设计）。
 
-系统聚焦 **「多维选题直出 + 爆款结构骨皮分离 + 事实溯源防幻觉 + AI 配图与专注写作 + 轻量周度闭环」**，采用暖羊皮纸极简阅读与写作风格（`#faf8f5` 暖羊皮纸画布 + `#fdfbfa` 柔纸卡片 + 克制单一深青强调色 `#016a71`），全站统一支持侧边导航栏收起/展开，集成`OpenAICompatibleLLMClient`（支持 DeepSeek 及各类 OpenAI 兼容模型）与可插拔 AI 生图抽象层（默认 SVG 占位预览，支持随时接入 OpenAI 兼容生图接口），支持本地 SQLite 开箱即用，也支持通过 Vercel Services + Neon Postgres 一键生产部署。
+系统聚焦 **「多维选题直出 + 爆款结构骨皮分离 + 事实溯源防幻觉 + AI 配图与专注写作 + 轻量周度闭环」**，采用暖羊皮纸极简阅读与写作风格（`#faf8f5` 暖羊皮纸画布 + `#fdfbfa` 柔纸卡片 + 克制单一深青强调色 `#016a71`），全站统一支持侧边导航栏收起/展开，集成`OpenAICompatibleLLMClient`（支持 DeepSeek 及各类 OpenAI 兼容模型）与用户自行配置的 OpenAI 兼容生图接口，支持本地 SQLite 开箱即用，也支持通过 Vercel Services + Neon Postgres 一键生产部署。
 
 ---
 
@@ -81,7 +81,7 @@
   - 本地默认使用 SQLite（`backend/data/contentforge.db`），生产环境支持 PostgreSQL / Neon（自动识别 `DATABASE_URL`、`DATABASE_URL_POOLED`、`POSTGRES_URL` 并规范化为 `postgresql+psycopg://`）。
 - **AI 抽象层**：
   - 文本生成：`backend/app/core/llm.py` 统一封装 `OpenAICompatibleLLMClient`（兼容 DeepSeek、OpenAI、OpenRouter、通义千问、豆包等）；
-  - AI 配图：`backend/app/core/image_gen.py` 统一封装 `PlaceholderImageClient`（默认生成 SVG 占位预览图，无需 API Key）与 `OpenAICompatibleImageClient`（兼容标准 `/images/generations` 接口）。
+  - AI 配图：`backend/app/core/image_gen.py` 通过 `OpenAICompatibleImageClient` 调用用户的生图接口（兼容标准 `/images/generations` 接口）。
 
 ---
 
@@ -109,7 +109,7 @@ ContentForge/
 │   │   │   ├── config.py               # Pydantic Settings 与 Postgres URL 规范化
 │   │   │   ├── database.py             # SQLAlchemy Engine / Session 与幂等初始化
 │   │   │   ├── llm.py                  # OpenAICompatibleLLMClient
-│   │   │   ├── image_gen.py            # PlaceholderImageClient + OpenAICompatibleImageClient
+│   │   │   ├── image_gen.py            # OpenAICompatibleImageClient
 │   │   │   ├── models.py               # 6 张业务表 + RuntimeKV ORM 模型
 │   │   │   ├── responses.py            # 统一响应封套 {code, message, data} 与枚举
 │   │   │   └── seed.py                 # 内置订阅源与模板初始化
@@ -221,29 +221,11 @@ npm run build
 
 ## AI 模型与生图接口配置
 
-点击侧栏底部的齿轮，分别填写写作和生图服务的 HTTPS 地址、模型名和 API Key。支持 OpenAI 兼容的 `/chat/completions` 和 `/images/generations`，地址可填带版本号的基础地址或完整接口。自定义配置仅对当前浏览器生效，保存在加密的 HttpOnly Cookie 中，有效期 180 天。清除 Cookie 或恢复默认后会使用下方环境变量。修改地址时需要重新输入密钥。
+点击侧栏底部的齿轮，分别填写写作和生图服务的 HTTPS 地址、模型名和 API Key。支持 OpenAI 兼容的 `/chat/completions` 和 `/images/generations`，地址可填带版本号的基础地址或完整接口。自定义配置仅对当前浏览器生效，保存在加密的 HttpOnly Cookie 中，有效期 180 天。清除 Cookie 或在设置中清除某一项并保存后，该项会变为未配置。更换地址需重新输入密钥。
 
-### 1. 大模型（LLM）切换
+两项均可在保存前「测试连接」。写作测试请求简短的 JSON 回复，生图测试实际生成一张测试图片。测试可能计费，不发送稿件内容，不保存配置或测试图片。确认后点击「保存设置」即可。
 
-所有文本生成能力（素材聚类、爆款模板反向拆解、初稿生成、模板试写验证）统一由 `backend/app/core/llm.py` 调度，修改根目录 `.env`（或线上平台环境变量）后重启 / 重新部署即可切换：
-
-| 模式 | 配置示例 | 说明与适用场景 |
-| --- | --- | --- |
-| **DeepSeek API（推荐）** | `LLM_MODE=openai`（或 `deepseek`）<br/>`LLM_API_KEY=sk-你的Key`<br/>`LLM_BASE_URL=https://api.deepseek.com/v1`<br/>`LLM_MODEL=deepseek-chat` | 接入真实大模型进行每日选题与成稿；也可按需改用 `deepseek-reasoner` |
-| **其他 OpenAI 兼容接口** | `LLM_MODE=openai`<br/>`LLM_API_KEY=sk-...`<br/>`LLM_BASE_URL=https://api.openai.com/v1`<br/>`LLM_MODEL=gpt-4o-mini` | 兼容 OpenAI、OpenRouter、通义千问、豆包及各类中转聚合网关 |
-
-- 请求超时默认值为 120 秒。模型调用失败时显示错误，请检查 API Key、额度和网络。
-
-### 2. AI 生图接口（可插拔）
-
-工作台 AI 配图由 `backend/app/core/image_gen.py` 调度，当前支持两种模式无缝切换：
-
-| 模式 | 配置示例 | 说明与适用场景 |
-| --- | --- | --- |
-| **占位预览模式（默认）** | `IMAGE_MODE=placeholder` | 无需外部生图 Key，即时生成对应比例（`2.35:1` / `16:9` / `4:3` / `1:1`）的排版占位 SVG 图并走通插入/导出全流程 |
-| **OpenAI 兼容生图接口** | `IMAGE_MODE=openai_compatible`<br/>`IMAGE_API_KEY=sk-...`<br/>`IMAGE_BASE_URL=https://your-image-endpoint/v1`<br/>`IMAGE_MODEL=dall-e-3` | 接入标准 `/images/generations` 接口生成真实配图；支持通过 `IMAGE_TIMEOUT_SECONDS` 调整超时（默认 `90.0` 秒） |
-
-> **安全提示**：`.env`、`backend/.env` 与 `.vercel/` 均已在 `.gitignore` 中配置忽略，切勿将真实 `LLM_API_KEY`、`IMAGE_API_KEY` 或数据库连接串写入仓库文档或提交到 Git。
+未配置时无法使用对应的生成能力。站点不提供共享模型或共享密钥。引用已有的报道原图不依赖生图 API。
 
 ---
 
@@ -259,12 +241,6 @@ npm run build
 | 变量名 | 必填 | 示例值 / 说明 |
 | --- | :---: | --- |
 | `DATABASE_URL` | 是 | Neon / PostgreSQL 连接串（如 `postgresql://...sslmode=require`，后端会自动转为 `postgresql+psycopg://`；支持 `DATABASE_URL_POOLED` / `POSTGRES_URL`） |
-| `LLM_MODE` | 推荐 | `openai`（默认） 或 `deepseek` |
-| `LLM_API_KEY` | 条件必填 | 使用真实大模型时填写对应服务商 API Key（建议勾选 Vercel **Sensitive**） |
-| `LLM_BASE_URL` | 条件必填 | OpenAI 兼容地址（如 DeepSeek 填 `https://api.deepseek.com/v1`） |
-| `LLM_MODEL` | 条件必填 | 模型名称（如 `deepseek-chat`、`gpt-4o-mini`） |
-| `IMAGE_MODE` | 可选 | `placeholder`（默认，SVG 占位图）或 `openai_compatible`（真实生图接口） |
-| `IMAGE_API_KEY` / `IMAGE_BASE_URL` / `IMAGE_MODEL` | 条件必填 | `IMAGE_MODE=openai_compatible` 时填写对应生图服务的密钥、兼容接口地址与模型名 |
 | `CRON_SECRET` | 可选 | 配置后可通过 `Authorization: Bearer <CRON_SECRET>` 鉴权调用 `POST /api/v1/sources/cron/fetch-due`，由外部 Cron 服务定时抓取到期 RSS 订阅源 |
 | `DEFAULT_IP_NAME` / `DEFAULT_IP_KEYWORDS` | 可选 | 自定义账号定位名称与相关度打分关键词（逗号分隔或 JSON 数组） |
 

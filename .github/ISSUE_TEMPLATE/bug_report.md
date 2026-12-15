@@ -35,7 +35,7 @@ assignees: ""
 - 操作系统：（如 Windows 11 / macOS 14 / Ubuntu 22.04）
 - Python / uv 版本：
 - Node.js 版本：
-- `LLM_MODE`：`openai` / `deepseek`
+- 写作或生图模型名（请勿提供 API Key）
 - 分支或 Commit SHA：
 
 ## 报错日志与截图

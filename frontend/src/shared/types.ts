@@ -397,7 +397,7 @@ export interface ArticleListResult {
 }
 
 export interface StudioImageConfig {
-  mode: 'placeholder' | 'openai_compatible';
+  mode: 'unconfigured' | 'openai_compatible';
   configured: boolean;
   model: string;
   supported_ratios: Array<{ value: string; label: string }>;
@@ -408,7 +408,6 @@ export interface StudioGeneratedImage {
   id: string;
   article_id?: number | null;
   provider: string;
-  is_placeholder: boolean;
   image_url: string;
   prompt: string;
   revised_prompt: string;
@@ -419,7 +418,6 @@ export interface StudioGeneratedImage {
   height: number;
   alt_text: string;
   markdown_snippet: string;
-  notice?: string | null;
   created_at: string;
 }
 
