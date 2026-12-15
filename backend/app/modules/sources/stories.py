@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import time
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any
@@ -24,6 +27,37 @@ from app.modules.sources.service import (
 from app.modules.sources.web_extractor import _safe_http_get, validate_outbound_url
 
 _BASE = "https://aihot.news"
+REPORT_LIMIT = 50
+_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+_inflight: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Task] = {}
+
+
+async def _cached(
+    key: str, ttl: int, load: Callable[[], Awaitable[dict[str, Any]]], refresh: bool = False
+) -> dict[str, Any]:
+    """Share successful, parsed public AIHOT data. Never cache user selections or errors."""
+    hit = _cache.get(key)
+    if hit and not refresh and hit[0] > time.monotonic():
+        _cache.move_to_end(key)
+        return hit[1]
+    pending = (asyncio.get_running_loop(), key)
+
+    async def fill() -> dict[str, Any]:
+        try:
+            value = await load()
+            _cache[key] = (time.monotonic() + ttl, value)
+            _cache.move_to_end(key)
+            if len(_cache) > 128:
+                _cache.popitem(last=False)
+            return value
+        finally:
+            _inflight.pop(pending, None)
+
+    if pending not in _inflight:
+        _inflight[pending] = asyncio.create_task(fill())
+    return await asyncio.shield(_inflight[pending])
+
+
 _ITEM = re.compile(r"https://aihot\.news/items/([a-zA-Z0-9_-]{1,100})/?")
 _STORY = re.compile(r"/story/([a-f0-9-]{36})")
 _ROW = re.compile(
@@ -77,21 +111,30 @@ def parse_story(body: str, story_id: str) -> dict[str, Any]:
     }
 
 
-async def story(db: Session, material_id: int) -> dict[str, Any]:
-    material = db.get(Material, material_id)
-    match = _ITEM.fullmatch(material.url) if material else None
+async def story(db: Session, material_id: int, *, refresh: bool = False) -> dict[str, Any]:
+    row = db.execute(
+        select(Material.url, HotRank.source_id)
+        .outerjoin(HotRank, HotRank.material_id == Material.id)
+        .where(Material.id == material_id)
+    ).first()
+    match = _ITEM.fullmatch(row.url) if row else None
     if not match:
         raise HTTPException(404, "这条素材没有 AIHOT 事件详情。")
-    rank = db.scalar(select(HotRank).where(HotRank.material_id == material_id))
-    saved = db.get(RuntimeKV, f"aihot:stories:{rank.source_id}") if rank else None
+    saved = db.get(RuntimeKV, f"aihot:stories:{row.source_id}") if row.source_id else None
     story_id = saved.value.get(str(material_id)) if saved else None
+    return await _cached(
+        f"story:{story_id or match[1]}", 60, lambda: _load_story(match[1], story_id), refresh
+    )
+
+
+async def _load_story(item_key: str, story_id: str | None) -> dict[str, Any]:
     if not story_id:
         # Before story IDs were recorded, the item page linked to the same event.
-        link = _STORY.search(await _read(f"/items/{match[1]}"))
+        link = _STORY.search(await _read(f"/items/{item_key}"))
         story_id = link[1] if link else None
     if not story_id or not re.fullmatch(r"[a-f0-9-]{36}", story_id):
         raise HTTPException(404, "暂未找到事件时间线，请先同步 AIHOT 热点榜。")
-    body = await _read(f"/api/v1/agent/stories/{story_id}?limit=50")
+    body = await _read(f"/api/v1/agent/stories/{story_id}?limit={REPORT_LIMIT}")
     return parse_story(body, story_id)
 
 
@@ -127,14 +170,16 @@ class _ItemParser(HTMLParser):
         self.summary = ""
         self.original = ""
         self.anchor = ""
-        self.images: dict[str, str] = {}
+        self.images: dict[str, tuple[str, str]] = {}
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
         if tag == "img" and len(self.images) < 60:
             url = _original_image(values)
             if url:
-                self.images.setdefault(url, (values.get("alt") or "").strip()[:180])
+                src = values["src"] or ""
+                thumbnail = _BASE + src if src.startswith("/") else src
+                self.images.setdefault(url, ((values.get("alt") or "").strip()[:180], thumbnail))
         if tag == "meta" and values.get("name") == "description":
             self.summary = (values.get("content") or "").strip()
         if tag == "a":
@@ -155,13 +200,20 @@ class _ItemParser(HTMLParser):
 async def brief(key: str) -> dict[str, Any]:
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", key):
         raise HTTPException(400, "无效的报道编号")
+    return await _cached("report:" + key, 300, lambda: _load_brief(key))
+
+
+async def _load_brief(key: str) -> dict[str, Any]:
     parser = _ItemParser()
     parser.feed(await _read(f"/items/{key}"))
     if not parser.summary:
         raise HTTPException(502, "该报道暂无可核验的摘要，请改选其他报道。")
     images = [
-        {"id": hashlib.sha256(f"{key}:{url}".encode()).hexdigest(), "url": url, "alt": alt}
-        for url, alt in parser.images.items()
+        {
+            "id": hashlib.sha256(f"{key}:{url}".encode()).hexdigest(),
+            "url": url, "alt": alt, "thumbnail": thumbnail,
+        }
+        for url, (alt, thumbnail) in parser.images.items()
     ]
     return {"summary": parser.summary[:3000], "original": parser.original, "images": images}
 
@@ -177,12 +229,12 @@ def _published(value: str, now: datetime) -> datetime:
 
 
 async def select_reports(db: Session, material_id: int, keys: list[str]) -> list[dict[str, Any]]:
-    event = await story(db, material_id)
+    event = await story(db, material_id, refresh=True)
     available = {row["key"]: row for row in event["reports"]}
     if any(key not in available for key in keys):
         raise HTTPException(409, "报道列表已更新，请刷新时间线后重新选择。")
     selected = [available[key] for key in dict.fromkeys(keys)]
-    semaphore = asyncio.Semaphore(4)
+    semaphore = asyncio.Semaphore(6)
 
     async def load(key: str) -> dict[str, Any]:
         async with semaphore:
@@ -190,24 +242,25 @@ async def select_reports(db: Session, material_id: int, keys: list[str]) -> list
 
     details = await asyncio.gather(*(load(row["key"]) for row in selected))
     now = utcnow()
-    db.scalar(select(Material).where(Material.id == material_id).with_for_update())
+    db.scalar(select(Material.id).where(Material.id == material_id).with_for_update())
+    urls = [info["original"] or row["url"] for row, info in zip(selected, details, strict=True)]
+    existing_reports = {
+        (m.url, m.source_name): m
+        for m in db.scalars(
+            select(Material).where(Material.url.in_(urls), Material.fetched_at >= pool_start(now))
+        )
+        if "AIHOT 报道" in m.tags
+    }
     materials = []
     image_sets: dict[str, dict[str, str]] = {}
-    for row, info in zip(selected, details, strict=True):
-        url = info["original"] or row["url"]
+    for row, info, url in zip(selected, details, urls, strict=True):
         links = {img["id"]: img["url"] for img in info["images"]}
         if url in image_sets:
             image_sets[url].update(links)
             continue
         image_sets[url] = links
-        existing = db.scalar(
-            select(Material).where(
-                Material.url == url,
-                Material.source_name == row["source"][:200],
-                Material.fetched_at >= pool_start(now),
-            )
-        )
-        if existing and "AIHOT 报道" in existing.tags:
+        existing = existing_reports.get((url, row["source"][:200]))
+        if existing:
             materials.append(existing)
             continue
         title = row["title"][:500]
@@ -228,9 +281,14 @@ async def select_reports(db: Session, material_id: int, keys: list[str]) -> list
         db.add(mat)
         materials.append(mat)
     db.flush()
+    saved_images = {
+        record.material_id: record for record in db.scalars(
+            select(ReportImages).where(ReportImages.material_id.in_([mat.id for mat in materials]))
+        )
+    }
     for mat in materials:
         images = image_sets[mat.url]
-        saved = db.get(ReportImages, mat.id)
+        saved = saved_images.get(mat.id)
         if saved:
             saved.images = images
             saved.report_url = mat.url

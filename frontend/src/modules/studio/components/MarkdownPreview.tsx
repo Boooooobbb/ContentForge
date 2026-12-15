@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import { ZoomImage } from '@/shared/components/ZoomImage';
 import type { ArticleAnnotation, CitationItem } from '@/shared/types';
 import { resolveStudioAnnotationRange } from '../api';
 
@@ -315,7 +316,7 @@ export function MarkdownPreview({
             return (
               <figure key={index} className="my-4 space-y-2">
                 <div className="overflow-hidden rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-1.5">
-                  <img src={block.url} referrerPolicy="no-referrer" alt={block.alt || '文章配图'} className="mx-auto max-h-[420px] w-full rounded-[8px] object-contain" />
+                  <ZoomImage key={block.url} src={block.url} alt={block.alt || '文章配图'} className="mx-auto max-h-[420px] w-full rounded-[8px] object-contain" />
                 </div>
                 {block.alt && <figcaption className="text-center text-[12px] text-[#92918b]">{block.alt}</figcaption>}
               </figure>

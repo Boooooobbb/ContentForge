@@ -1,10 +1,20 @@
+import asyncio
 from contextlib import contextmanager
+
+import pytest
 
 from app.core.database import get_db
 from app.core.models import Material
 from app.main import app
 from app.modules.sources import stories
 from app.modules.studio.report_images import insert_images
+
+
+@pytest.fixture(autouse=True)
+def isolated_cache():
+    stories._cache.clear()
+    yield
+    stories._cache.clear()
 
 
 def test_event_to_citations(client, monkeypatch):
@@ -34,7 +44,7 @@ def test_event_to_citations(client, monkeypatch):
     assert client.get("/api/v1/sources/reports/a").json()["data"]["summary"] == "摘要"
     select = path + "/reports"
     assert client.post(select, json=["unknown"]).status_code == 409
-    for keys in ([], ["a"] * 9):
+    for keys in ([], ["a"] * 51):
         assert client.post(select, json=keys).status_code == 422
     reports = client.post(select, json=["b", "a", "b"]).json()["data"]
     ids = [r["id"] for r in reports]
@@ -80,6 +90,7 @@ def test_picked_report_images_in_variants_and_export(client, monkeypatch):
     assert len(images) == 2
     assert images[0]["alt"] == "界面"
     assert images[0]["url"] == "https://cdn.example.org/a.png"
+    assert images[0]["thumbnail"].startswith("https://aihot.news/api/img-proxy?")
     reports = client.post(path + "/reports", json=["b", "a"]).json()["data"]
     ids = [r["id"] for r in reports]
     generate = "/api/v1/studio/generate"
@@ -117,3 +128,54 @@ def test_place_images_after_cited_paragraphs_and_before_reference_list():
     assert body.index("第二段") < body.index("2.png") < body.index("## 参考来源")
     fallback = insert_images(text, [], images[:1])
     assert fallback.index("第二段") < fallback.index("1.png") < fallback.index("## 参考来源")
+
+
+def test_select_all_reports_and_reuse_recent_briefs(client, monkeypatch):
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        event = Material(url="https://aihot.news/items/multi", title="事件", source_name="AIHOT")
+        db.add(event)
+        db.commit()
+        base = f"/api/v1/sources/materials/{event.id}"
+
+    calls = []
+    keys = [f"report{i}" for i in range(1, 51)]
+
+    async def read(path):
+        calls.append(path)
+        if path == "/items/multi":
+            return "/story/12345678-abcd-abcd-abcd-123456789abc"
+        if path.startswith("/api/v1/agent/stories/"):
+            return "事件：测试\n50 篇报道 · 50 个信源\n报道时间线\n" + "\n".join(
+                f"{i}. 12-15 09:10 · 媒体{i} · [报道{i}](https://aihot.news/items/{key})"
+                for i, key in enumerate(keys, 1)
+            )
+        return '<meta name="description" content="媒体摘要">'
+
+    monkeypatch.setattr(stories, "_read", read)
+    for suffix in ("", "", "?refresh=true"):
+        assert client.get(base + "/story" + suffix).status_code == 200
+    assert calls.count("/items/multi") == 2
+    assert client.get("/api/v1/sources/reports/report1").status_code == 200
+    responses = [client.post(base + "/reports", json=keys).json()["data"] for _ in range(2)]
+    assert [r["source_name"] for r in responses[0]] == [f"媒体{i}" for i in range(1, 51)]
+    assert [r["id"] for r in responses[0]] == [r["id"] for r in responses[1]]
+    assert calls.count("/items/report1") == calls.count("/items/report50") == 1
+
+
+def test_simultaneous_briefs_share_requests_and_errors_can_retry(monkeypatch):
+    calls = []
+
+    async def read(path):
+        calls.append(path)
+        await asyncio.sleep(0)
+        return "" if len(calls) == 1 else '<meta name="description" content="摘要">'
+
+    async def run():
+        with pytest.raises(stories.HTTPException):
+            await stories.brief("one")
+        results = await asyncio.gather(stories.brief("one"), stories.brief("one"))
+        assert results[0] == results[1]
+
+    monkeypatch.setattr(stories, "_read", read)
+    asyncio.run(run())
+    assert len(calls) == 2

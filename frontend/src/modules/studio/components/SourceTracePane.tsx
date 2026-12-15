@@ -13,6 +13,7 @@ interface SourceTracePaneProps {
   loadingMaterialId?: number | null;
   onExpandMaterial?: (material: Material) => void;
   onToggleMaterial: (materialId: number) => void;
+  onSelectMaterials: (ids: number[]) => void;
   onSelectLinkedOnly: () => void;
   onClearActiveRef: () => void;
 }
@@ -39,6 +40,7 @@ export function SourceTracePane({
   loadingMaterialId = null,
   onExpandMaterial,
   onToggleMaterial,
+  onSelectMaterials,
   onSelectLinkedOnly,
   onClearActiveRef,
 }: SourceTracePaneProps) {
@@ -93,6 +95,15 @@ export function SourceTracePane({
     filterMode === 'cited'
       ? availableMaterials.filter((m) => citationByMaterialId.has(m.id))
       : availableMaterials;
+  const allSelected = visibleMaterials.every(m => selectedSet.has(m.id));
+  const toggleAll = () => {
+    const next = new Set(selectedMaterialIds);
+    for (const material of visibleMaterials) {
+      if (allSelected) next.delete(material.id);
+      else next.add(material.id);
+    }
+    onSelectMaterials([...next]);
+  };
 
   const toggleExpand = (id: number) => {
     const nextExpanded = !expandedIds[id];
@@ -177,6 +188,11 @@ export function SourceTracePane({
                 className="rounded-full bg-[#016a71] px-2 py-0.5 text-[11px] font-medium text-[#faf8f5] transition-opacity hover:opacity-90"
               >
                 核验 [{activeRefIndex}] ×
+              </button>
+            )}
+            {visibleMaterials.length > 0 && (
+              <button type="button" className="text-xs text-teal-800 hover:underline" onClick={toggleAll}>
+                {allSelected ? '取消全选' : '全选'}
               </button>
             )}
             {linkedMaterialIds.length > 0 && (

@@ -3,7 +3,8 @@ import { memoryId, publicationMessage, WritingMemory } from '@/shared/WritingMem
 import { PublishBackfillModal } from '@/modules/articles/components/PublishBackfillModal';
 import { backfillArticlePublish, type PublishBackfillPayload } from '@/modules/articles/api';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { getCached, invalidateCache, setCached } from '@/shared/cache';
+import { dedupeInFlight, getCached, invalidateCache, setCached } from '@/shared/cache';
+import { loadStory } from '@/shared/StoryDialog';
 import { emitWeeklyTargetUpdated, fetchWeeklyTarget } from '@/shared/weeklyTarget';
 import {
   ArrowLeft,
@@ -356,8 +357,12 @@ export function StudioPage() {
       setFeedback(null);
       try {
         const [ctxRes, topicsRes] = await Promise.all([
-          fetchStudioContext(opts),
-          fetchTopicsForStudio(),
+          dedupeInFlight(cacheKey, () => fetchStudioContext(opts)).then(result => {
+            const id = getStudioEventId(result.data.topic);
+            if (id && !signal.aborted) void loadStory(id).catch(() => {});
+            return result;
+          }),
+          dedupeInFlight('studio:topic-options', fetchTopicsForStudio),
         ]);
         if (signal.aborted) return;
 
@@ -1141,6 +1146,7 @@ export function StudioPage() {
       loadingMaterialId={loadingMaterialId}
       onExpandMaterial={(mat) => void handleExpandStudioMaterial(mat)}
       onToggleMaterial={handleToggleMaterial}
+      onSelectMaterials={setSelectedMaterialIds}
       onSelectLinkedOnly={handleSelectLinkedOnly}
       onClearActiveRef={() => setActiveRefIndex(null)}
     />

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ZoomImage } from '@/shared/components/ZoomImage';
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -266,7 +267,7 @@ export function StudioImagePanel({
                 className="overflow-hidden rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa]"
               >
                 <div className="border-b border-[#e5e3de] bg-[#f4f1ea]/60 p-2">
-                  <img
+                  <ZoomImage
                     src={img.image_url}
                     alt={img.alt_text}
                     className="max-h-[160px] w-full rounded-[8px] object-contain"

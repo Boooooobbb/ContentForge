@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { convertMaterialToTopic } from '@/modules/sources/api';
 import { apiRequest } from './api';
-import { invalidateCache } from './cache';
+import { dedupeInFlight, getCached, invalidateCache, setCached } from './cache';
 import { Modal, Button } from './components/ui';
+import { ZoomImage } from './components/ZoomImage';
 import type { Material } from './types';
 
 interface Report {
@@ -37,6 +38,7 @@ const message = (e: unknown) => e instanceof Error ? e.message : '暂时无法�
 interface ReportImage {
   id: string;
   url: string;
+  thumbnail?: string;
   alt: string;
 }
 
@@ -44,6 +46,29 @@ interface ReportBrief {
   summary: string;
   original: string;
   images: ReportImage[];
+}
+
+const storyCacheKey = (id: number) => 'aihot:story:' + id;
+export const cachedStory = (id: number) => getCached<Story>(storyCacheKey(id), 60_000);
+
+export function loadStory(id: number, refresh = false): Promise<Story> {
+  const key = storyCacheKey(id);
+  if (refresh) invalidateCache(key);
+  const cached = cachedStory(id);
+  if (cached) return Promise.resolve(cached);
+  return dedupeInFlight(key, async () => setCached(key, await apiRequest<Story>(
+    '/sources/materials/' + id + '/story' + (refresh ? '?refresh=true' : ''),
+  )));
+}
+
+const briefCacheKey = (id: string) => 'aihot:report:' + id;
+const cachedBrief = (id: string) => getCached<ReportBrief>(briefCacheKey(id), 300_000);
+function loadBrief(id: string): Promise<ReportBrief> {
+  const cached = cachedBrief(id);
+  if (cached) return Promise.resolve(cached);
+  const key = briefCacheKey(id);
+  return dedupeInFlight(key, async () => setCached(key,
+    await apiRequest<ReportBrief>('/sources/reports/' + id)));
 }
 
 export interface ImagePick {
@@ -71,16 +96,16 @@ function ImageChoice({ image, index, reportKey, picker }: {
   const label = match && !checked ? '其他报道已选' : failed ? '加载失败' : '图 ' + index;
   return (
     <div className="min-w-0">
-      <label className={'relative block cursor-pointer overflow-hidden rounded-lg border-2 bg-white ' +
+      <div className={'relative overflow-hidden rounded-lg border-2 bg-white ' +
         (checked ? 'border-[#016a71]' : 'border-stone-200 hover:border-teal-600')}>
-        <input type="checkbox" className="absolute left-1.5 top-1.5 size-4 accent-teal-700"
+        <input type="checkbox" className="absolute left-1.5 top-1.5 z-10 size-5 cursor-pointer accent-teal-700"
           checked={checked} aria-label={'插入报道图片 ' + index + ' ' + image.alt}
           disabled={picker.disabled || (!checked && (!loaded || !!match || picker.selected.length >= 12))}
           onChange={() => picker.toggle({ reportKey, id: image.id, url: image.url })} />
-        <img className="h-24 w-full object-contain" src={image.url} loading="lazy"
-          referrerPolicy="no-referrer" alt={image.alt || '报道图片 ' + index}
+        <ZoomImage className="h-24 w-full object-contain" src={image.url} thumbnail={image.thumbnail}
+          alt={image.alt || '报道图片 ' + index}
           onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
-      </label>
+      </div>
       <div className="mt-1 flex justify-between gap-1 text-[11px] text-stone-500">
         <span>{label}</span>
         <a href={image.url} target="_blank" rel="noreferrer" className={link}>原图 ↗</a>
@@ -90,20 +115,33 @@ function ImageChoice({ image, index, reportKey, picker }: {
 }
 
 function Preview({ id, open, picker }: { id: string; open: boolean; picker?: Picker }) {
-  const [data, setData] = useState<ReportBrief>();
+  const [data, setData] = useState<ReportBrief | null>(() => cachedBrief(id));
+  const placeholder = useRef<HTMLParagraphElement>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
-    apiRequest<ReportBrief>('/sources/reports/' + id, {
-      signal: controller.signal,
-    }).then(setData).catch(e => {
-      if (!controller.signal.aborted) setError(message(e));
-    });
-    return () => controller.abort();
-  }, [id, attempt]);
+    if (data) return;
+    let current = true;
+    const load = () => loadBrief(id).then(result => {
+      if (current) setData(result);
+    }).catch(e => { if (current) setError(message(e)); });
+    let observer: IntersectionObserver | undefined;
+    if (open || !placeholder.current || typeof IntersectionObserver === 'undefined') {
+      void load();
+    } else {
+      // Selecting every source should only request images near the scroll position.
+      observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          observer?.disconnect();
+          void load();
+        }
+      }, { root: placeholder.current.closest('[data-report-scroll]'), rootMargin: '360px' });
+      observer.observe(placeholder.current);
+    }
+    return () => { current = false; observer?.disconnect(); };
+  }, [id, attempt, open, data]);
   if (!data) return (
-    <p role="status" className="mt-2 text-xs text-stone-500">
+    <p ref={placeholder} role="status" className="mt-2 text-xs text-stone-500">
       {error || (picker ? '正在读取报道图片…' : '读取摘要中…')}
       {error && <button className={link} onClick={() => { setError(''); setAttempt(n => n + 1); }}>重试</button>}
     </p>
@@ -133,18 +171,17 @@ function Preview({ id, open, picker }: { id: string; open: boolean; picker?: Pic
 
 function Timeline({ id, topicId, close }: Omit<Props, 'material'> & { id: number; close: () => void }) {
   const navigate = useNavigate();
-  const [event, setEvent] = useState<Story>();
+  const [event, setEvent] = useState<Story | null>(() => cachedStory(id));
   const [keys, setKeys] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const path = '/sources/materials/' + id;
   useEffect(() => {
-    const controller = new AbortController();
-    apiRequest<Story>(path + '/story', { signal: controller.signal })
-      .then(setEvent).catch(e => { if (!controller.signal.aborted) setError(message(e)); });
-    return () => controller.abort();
-  }, [path, attempt]);
+    let current = true;
+    loadStory(id).then(data => { if (current) setEvent(data); })
+      .catch(e => { if (current) setError(message(e)); });
+    return () => { current = false; };
+  }, [id, attempt]);
 
   async function apply() {
     setPending(true);
@@ -165,7 +202,8 @@ function Timeline({ id, topicId, close }: Omit<Props, 'material'> & { id: number
       footer={<div className="w-full">
         {error && <p role="alert" className="mb-2 text-sm text-red-700">{error}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-stone-600">已选 {keys.length} / 8 篇 · 使用报道摘要，确认后再生成</span>
+          {event && <SelectReports reports={event.reports} keys={keys} setKeys={setKeys} disabled={pending} />}
+          <span className="text-xs text-stone-600">已选 {keys.length} / {event?.reports.length ?? 0} 篇</span>
           {!event && error
             ? <Button onClick={() => { setError(''); setAttempt(n => n + 1); }}>重试</Button>
             : <Button disabled={!keys.length || pending} onClick={apply}>
@@ -208,6 +246,19 @@ export function StoryButton({ material, ...props }: Props) {
   </>;
 }
 
+export function SelectReports({ reports, keys, setKeys, disabled }: {
+  reports: Story['reports'];
+  keys: string[];
+  setKeys: (next: string[]) => void;
+  disabled: boolean;
+}) {
+  const all = reports.every(report => keys.includes(report.key));
+  return <button type="button" className={link} disabled={disabled || !reports.length}
+    onClick={() => setKeys(all ? [] : reports.map(report => report.key))}>
+    {all ? '取消全选' : '全选'}
+  </button>;
+}
+
 export function ReportList({ reports, keys, setKeys, pending, picker }: {
   reports: Story['reports'];
   keys: string[];
@@ -221,7 +272,7 @@ export function ReportList({ reports, keys, setKeys, pending, picker }: {
         const checked = keys.includes(r.key);
         return <li key={r.key} className="relative py-3 pl-5">
           <label className="block cursor-pointer">
-            <input type="checkbox" checked={checked} disabled={pending || (!checked && keys.length >= 8)}
+            <input type="checkbox" checked={checked} disabled={pending}
               className="absolute -left-2 top-4 size-4 accent-teal-700"
               onChange={() => setKeys(checked ? keys.filter(k => k !== r.key) : [...keys, r.key])}/>
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">

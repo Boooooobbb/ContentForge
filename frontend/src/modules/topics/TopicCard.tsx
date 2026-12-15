@@ -1,4 +1,4 @@
-import { StoryButton } from '@/shared/StoryDialog';
+import { loadStory, StoryButton } from '@/shared/StoryDialog';
 import { useState } from 'react';
 import { Star } from 'lucide-react';
 import { ActionMenu, Badge, Button, Card } from '@/shared/components/ui';
@@ -41,6 +41,10 @@ export function TopicCard({
   const isStarred = topic.status === 'starred';
   const isIgnored = topic.status === 'ignored';
   const sourceListCount = Math.max(topic.source_count, topic.materials.length);
+  const event = topic.materials.find(m => m.url?.startsWith('https://aihot.news/items/'));
+  const prepareReports = () => {
+    if (event) void loadStory(event.id).catch(() => {});
+  };
 
   const handleStartEdit = () => {
     setDraftTitle(topic.title);
@@ -211,7 +215,7 @@ export function TopicCard({
               >
                 {sourcesExpanded ? '收起来源' : `来源 (${sourceListCount})`}
               </button>
-              <StoryButton material={topic.materials.find(m => m.url?.startsWith('https://aihot.news/items/'))} topicId={topic.id} disabled={busy} />
+              <StoryButton material={event} topicId={topic.id} disabled={busy} />
               {topic.aihot_rank != null && (
                 <span>榜单 · {topic.aihot_source_count} 个信源 · 最新进展 {topic.aihot_latest}（北京时间）</span>
               )}
@@ -298,7 +302,9 @@ export function TopicCard({
           <Button
             size="sm"
             variant="primary"
-            onClick={() => onGoStudio(topic.id)}
+            onPointerEnter={prepareReports}
+            onFocus={prepareReports}
+            onClick={() => { prepareReports(); onGoStudio(topic.id); }}
           >
             去写稿
           </Button>

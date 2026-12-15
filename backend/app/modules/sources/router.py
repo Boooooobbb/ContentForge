@@ -159,8 +159,8 @@ def list_materials(
 
 
 @router.get("/materials/{material_id}/story")
-async def get_story(material_id: int, db: DbSession) -> dict[str, Any]:
-    return ok(await stories.story(db, material_id))
+async def get_story(material_id: int, db: DbSession, refresh: bool = False) -> dict[str, Any]:
+    return ok(await stories.story(db, material_id, refresh=refresh))
 
 
 @router.get("/reports/{key}")
@@ -170,7 +170,8 @@ async def get_report(key: str) -> dict[str, Any]:
 
 @router.post("/materials/{material_id}/reports")
 async def choose_reports(
-    material_id: int, db: DbSession, keys: Annotated[list[str], Body(min_length=1, max_length=8)]
+    material_id: int, db: DbSession,
+    keys: Annotated[list[str], Body(min_length=1, max_length=stories.REPORT_LIMIT)]
 ) -> dict[str, Any]:
     return ok(await stories.select_reports(db, material_id, keys))
 

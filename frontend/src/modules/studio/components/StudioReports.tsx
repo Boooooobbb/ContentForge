@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/shared/api';
 import { invalidateCache } from '@/shared/cache';
-import { ReportList, type ImagePick, type Story } from '@/shared/StoryDialog';
+import { cachedStory, loadStory, ReportList, SelectReports, type ImagePick, type Story } from '@/shared/StoryDialog';
 import type { CitationItem, Material, TopicBriefing } from '@/shared/types';
 
 export function getStudioEventId(topic: TopicBriefing | null) {
@@ -22,7 +22,7 @@ function reportsBySource(reports: Story['reports'], keys: string[]) {
 export function useStudioReports(id: number | undefined, initialKeys?: string[]) {
   const [keys, updateKeys] = useState<string[]>(initialKeys ?? []);
   const [images, setImages] = useState<ImagePick[]>([]);
-  const [story, setStory] = useState<Story>();
+  const [story, setStory] = useState<Story | null>(() => id ? cachedStory(id) : null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const path = '/sources/materials/' + id;
@@ -32,7 +32,8 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
     setEventId(id);
     updateKeys(initialKeys ?? []);
     setImages([]);
-    setStory(undefined);
+    setAttempt(0);
+    setStory(id ? cachedStory(id) : null);
     setError('');
   }
 
@@ -49,17 +50,18 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
 
   useEffect(() => {
     if (!id) return;
-    const controller = new AbortController();
-    apiRequest<Story>(path + '/story', { signal: controller.signal }).then(data => {
-      if (!controller.signal.aborted) setStory(data);
+    let current = true;
+    loadStory(id, attempt > 0).then(data => {
+      if (current) setStory(data);
     }).catch(e => {
-      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '报道加载失败');
+      if (current) setError(e instanceof Error ? e.message : '报道加载失败');
     });
-    return () => controller.abort();
-  }, [id, path, attempt]);
+    return () => { current = false; };
+  }, [id, attempt]);
 
   function retry() {
-    setStory(undefined);
+    setStory(null);
+    for (const key of keys) invalidateCache('aihot:report:' + key);
     setError('');
     setAttempt(a => a + 1);
   }
@@ -89,7 +91,7 @@ export function StudioReports({ timeline, citations, disabled, active, token }: 
   const { story, keys, setKeys, images, toggleImage, clearImages, error, retry } = timeline;
   const [showAll, setShowAll] = useState(false);
   const reports = story?.reports ?? [];
-  const bySource = reportsBySource(reports, keys);
+  const visible = showAll ? reports : reportsBySource(reports, keys);
   const hasMore = new Set(reports.map(r => r.source)).size < reports.length;
   const current = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
@@ -97,8 +99,8 @@ export function StudioReports({ timeline, citations, disabled, active, token }: 
   }, [active, token]);
   const missing = story && keys.some(k => !story.reports.some(r => r.key === k));
   return (
-    <section aria-label="同一事件的报道" className="h-full overflow-y-auto px-3.5 pb-4 text-xs text-stone-600">
-      <div className="sticky top-0 z-10 space-y-2 border-b border-[#e5e3de] bg-[#faf8f5] py-3">
+    <section data-report-scroll aria-label="同一事件的报道" className="h-full overflow-y-auto px-3.5 pb-4 text-xs text-stone-600">
+      <div className="sticky top-0 z-20 space-y-2 border-b border-[#e5e3de] bg-[#faf8f5] py-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-[13px] font-medium text-stone-800">同一事件 · 各家报道</h3>
           <div className="flex gap-3 text-teal-800">
@@ -110,7 +112,10 @@ export function StudioReports({ timeline, citations, disabled, active, token }: 
           <>
             <div className="flex justify-between gap-1 tabular-nums">
               <span>{story.source_count} 个信源 · {story.report_count} 篇报道</span>
-              <span aria-live="polite">已选 {keys.length} / 8</span>
+              <div className="flex gap-2">
+                <span aria-live="polite">已选 {keys.length} / {visible.length}</span>
+                <SelectReports reports={visible} keys={keys} setKeys={setKeys} disabled={disabled} />
+              </div>
             </div>
             <div className="flex justify-between gap-1 text-stone-500">
               <span>{story.report_count > reports.length && `最新 ${reports.length} 篇 · `}北京时间</span>
@@ -145,7 +150,7 @@ export function StudioReports({ timeline, citations, disabled, active, token }: 
         </div>
       )}
       {story ? (
-        <ReportList reports={showAll ? reports : bySource} keys={keys} setKeys={setKeys} pending={disabled}
+        <ReportList reports={visible} keys={keys} setKeys={setKeys} pending={disabled}
           picker={{ selected: images, toggle: toggleImage, disabled }} />
       ) : (
         <p role="status" className="py-4 leading-5">{error || '正在读取 AIHOT 事件报道…'}</p>
