@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
+from fake_llm import MockLLMClient
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -316,7 +317,7 @@ def test_variant_scrubs_all_display_fields_and_sanitizes_the_editorial_plan() ->
 
 def test_mock_single_draft_retains_author_inputs_and_audits_cleaned_text() -> None:
     draft = asyncio.run(
-        llm.MockLLMClient().generate_draft(
+        MockLLMClient().generate_draft(
             TOPIC, MATERIALS, TEMPLATE, "颠覆对照计时", "缩短背景", **CONTROLS
         )
     )
@@ -574,7 +575,7 @@ def test_studio_persists_controls_and_refreshes_quality_on_edit_annotation_and_s
 ) -> None:
     received: list[tuple[str, str]] = []
 
-    class TrackingMock(llm.MockLLMClient):
+    class TrackingMock(MockLLMClient):
         async def generate_draft_variants(
             self, *, length_preset: str, style_preset: str, **kwargs: Any
         ) -> list[dict[str, Any]]:
@@ -675,7 +676,7 @@ def test_studio_accepts_a_single_draft_override_without_new_keywords(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class LegacyMock(llm.MockLLMClient):
+    class LegacyMock(MockLLMClient):
         async def generate_draft(
             self, topic, materials, template, personal_viewpoint="", instruction=""
         ):

@@ -49,7 +49,6 @@ const TEMPLATES_CACHE_KEY = 'templates:list';
 
 interface TemplatesCache {
   templates: Template[];
-  isMockMode: boolean;
 }
 
 export function TemplatesPage() {
@@ -61,7 +60,6 @@ export function TemplatesPage() {
     () => getCached<TopicBriefing[]>('topics:lite') ?? [],
   );
   const [loading, setLoading] = useState(() => !cachedInit);
-  const [isMockMode, setIsMockMode] = useState(() => cachedInit?.isMockMode ?? false);
 
   const [categoryFilter, setCategoryFilter] = useState<TemplateCategory | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<TemplateStatus | 'all'>('all');
@@ -93,9 +91,6 @@ export function TemplatesPage() {
       const topicRes = await listTopicsForTrial();
       setTopics(topicRes.data);
       setCached('topics:lite', topicRes.data);
-      if (topicRes.fromMock) {
-        setIsMockMode(true);
-      }
     } catch {
       // Non-blocking: trial & extract modals degrade cleanly when topic selector is empty
     }
@@ -109,10 +104,8 @@ export function TemplatesPage() {
     try {
       const tplRes = await listTemplates();
       setTemplates(tplRes.data);
-      setIsMockMode(tplRes.fromMock);
       setCached<TemplatesCache>(TEMPLATES_CACHE_KEY, {
         templates: tplRes.data,
-        isMockMode: tplRes.fromMock,
       });
     } catch (err) {
       setFeedback({
@@ -150,7 +143,6 @@ export function TemplatesPage() {
       try {
         const res = await fetchArticleById(articleId);
         if (cancelled) return;
-        if (res.fromMock) setIsMockMode(true);
         if (res.data) {
           setPrefillArticle(res.data);
           setExtractModalOpen(true);
@@ -259,7 +251,6 @@ export function TemplatesPage() {
     try {
       if (existingId !== null) {
         const res = await updateTemplate(existingId, payload);
-        if (res.fromMock) setIsMockMode(true);
         invalidateCache('templates:');
         invalidateCache('studio:');
         invalidateCache('topics:');
@@ -270,7 +261,6 @@ export function TemplatesPage() {
         });
       } else {
         const res = await createTemplate(payload);
-        if (res.fromMock) setIsMockMode(true);
         invalidateCache('templates:');
         invalidateCache('studio:');
         invalidateCache('topics:');
@@ -290,8 +280,7 @@ export function TemplatesPage() {
   const handleDeleteTemplate = async (tpl: Template) => {
     setDeletingTemplate(true);
     try {
-      const res = await deleteTemplate(tpl.id);
-      if (res.fromMock) setIsMockMode(true);
+      await deleteTemplate(tpl.id);
       invalidateCache('templates:');
       invalidateCache('studio:');
       invalidateCache('topics:');
@@ -313,7 +302,6 @@ export function TemplatesPage() {
     setTogglingTemplateId(tpl.id);
     try {
       const res = await updateTemplateStatus(tpl.id, targetStatus);
-      if (res.fromMock) setIsMockMode(true);
       invalidateCache('templates:');
       invalidateCache('studio:');
       invalidateCache('topics:');
@@ -360,7 +348,6 @@ export function TemplatesPage() {
     setSeedingPresets(true);
     try {
       const res = await seedPresetTemplates();
-      if (res.fromMock) setIsMockMode(true);
       invalidateCache('templates:');
       invalidateCache('studio:');
       invalidateCache('topics:');
@@ -432,11 +419,6 @@ export function TemplatesPage() {
         }
       />
 
-      {isMockMode ? (
-        <p className="text-[12px] text-[#92918b]">
-          当前正在使用内置示例模板预览，支持完整体验「公众号拆解提炼」与试写验证。
-        </p>
-      ) : null}
 
       {/* 来自周度复盘的聚焦定位快捷操作条 */}
       {focusedTemplate ? (

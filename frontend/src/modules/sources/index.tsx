@@ -80,13 +80,11 @@ interface SourcesBaseCache {
   sources: EnrichedSource[];
   schedulerStatus: SchedulerStatus | null;
   healthSummary: SourceHealthSummary | null;
-  isMockMode: boolean;
 }
 
 interface SourcesMaterialsCache {
   materials: Material[];
   knownTags: string[];
-  isMockMode: boolean;
 }
 
 export function SourcesPage() {
@@ -133,9 +131,6 @@ export function SourcesPage() {
   const [togglingScheduler, setTogglingScheduler] = useState(false);
 
   // 动作 loading 状态
-  const [isMockMode, setIsMockMode] = useState(
-    () => cachedBase?.isMockMode || cachedMaterials?.isMockMode || false,
-  );
   const [loadingMaterialId, setLoadingMaterialId] = useState<number | null>(null);
   const [editingMaterialLoading, setEditingMaterialLoading] = useState(false);
   const [fetchingAll, setFetchingAll] = useState(false);
@@ -179,21 +174,18 @@ export function SourcesPage() {
         getSchedulerStatus(),
         getHealthSummary(),
       ]);
-      const mockMode = sourcesRes.fromMock || schedRes.fromMock || healthRes.fromMock;
       setAllSources(sourcesRes.data);
       if (sourceFilterKeyRef.current === 'all|all||id') {
         setSources(sourcesRes.data);
       }
       setSchedulerStatus(schedRes.data);
       setHealthSummary(healthRes.data);
-      if (mockMode) setIsMockMode(true);
 
       setCached<SourcesBaseCache>(SOURCES_BASE_CACHE_KEY, {
         allSources: sourcesRes.data,
         sources: sourcesRes.data,
         schedulerStatus: schedRes.data,
         healthSummary: healthRes.data,
-        isMockMode: mockMode,
       });
     } catch (err) {
       setFeedback({
@@ -219,7 +211,6 @@ export function SourcesPage() {
         sortBy: sourceSortBy,
       });
       setSources(res.data);
-      if (res.fromMock) setIsMockMode(true);
     } catch (err) {
       setFeedback({
         variant: 'error',
@@ -235,7 +226,6 @@ export function SourcesPage() {
     try {
       const res = await getHealthSummary();
       setHealthSummary(res.data);
-      if (res.fromMock) setIsMockMode(true);
     } catch {
       // Non-blocking health telemetry.
     }
@@ -265,7 +255,6 @@ export function SourcesPage() {
           includeContent: false,
         });
         setMaterials(res.data);
-        if (res.fromMock) setIsMockMode(true);
 
         const nextTagsSet = new Set<string>(knownTags);
         for (const item of res.data) {
@@ -280,7 +269,6 @@ export function SourcesPage() {
           setCached<SourcesMaterialsCache>(SOURCES_MATERIALS_CACHE_KEY, {
             materials: res.data,
             knownTags: nextTags,
-            isMockMode: res.fromMock,
           });
         }
       } catch (err) {
@@ -371,7 +359,6 @@ export function SourcesPage() {
     setLoadingMaterialId(material.id);
     try {
       const res = await getMaterialDetail(material.id);
-      if (res.fromMock) setIsMockMode(true);
       setMaterials((prev) =>
         prev.map((item) => (item.id === material.id ? res.data : item)),
       );
@@ -471,7 +458,6 @@ export function SourcesPage() {
         enabled: nextEnabled,
         tick_seconds: schedulerStatus?.tick_seconds ?? 300,
       });
-      if (res.fromMock) setIsMockMode(true);
       setSchedulerStatus(res.data);
       setFeedback({
         variant: 'info',
@@ -497,7 +483,6 @@ export function SourcesPage() {
         enabled: schedulerStatus?.enabled ?? false,
         tick_seconds: tickSeconds,
       });
-      if (res.fromMock) setIsMockMode(true);
       setSchedulerStatus(res.data);
       setFeedback({
         variant: 'info',
@@ -518,7 +503,6 @@ export function SourcesPage() {
     setFetchingDue(true);
     try {
       const res = await fetchDueSources();
-      if (res.fromMock) setIsMockMode(true);
       setFetchSummary({
         title: '到期 RSS 订阅源抓取完成',
         result: res.data,
@@ -551,14 +535,12 @@ export function SourcesPage() {
     try {
       if (editingSource) {
         const res = await updateSource(editingSource.id, payload);
-        if (res.fromMock) setIsMockMode(true);
         setFeedback({
           variant: 'success',
           message: `已更新订阅源「${res.data.name}」`,
         });
       } else {
         const res = await createSource(payload);
-        if (res.fromMock) setIsMockMode(true);
         setFeedback({
           variant: 'success',
           message: `已新增订阅源「${res.data.name}」`,
@@ -577,8 +559,7 @@ export function SourcesPage() {
 
     setDeletingSourceId(source.id);
     try {
-      const res = await deleteSource(source.id);
-      if (res.fromMock) setIsMockMode(true);
+      await deleteSource(source.id);
       setFeedback({
         variant: 'info',
         message: `已删除订阅源「${source.name}」`,
@@ -598,7 +579,6 @@ export function SourcesPage() {
     setTogglingSourceId(source.id);
     try {
       const res = await toggleSource(source.id);
-      if (res.fromMock) setIsMockMode(true);
       setFeedback({
         variant: 'info',
         message: `订阅源「${source.name}」已切换为${res.data.is_active ? '启用' : '停用'}`,
@@ -618,7 +598,6 @@ export function SourcesPage() {
     setFetchingSourceId(source.id);
     try {
       const res = await fetchSourceNow(source.id);
-      if (res.fromMock) setIsMockMode(true);
       setFetchSummary({
         title: `「${source.name}」单源抓取结果`,
         result: res.data,
@@ -640,7 +619,6 @@ export function SourcesPage() {
     setFetchingAll(true);
     try {
       const res = await fetchAllSources();
-      if (res.fromMock) setIsMockMode(true);
       setFetchSummary({
         title: '全部启用订阅源抓取完成',
         result: res.data,
@@ -673,7 +651,6 @@ export function SourcesPage() {
     setManualSubmittingMode(payload.create_topic_directly ? 'studio' : 'pool');
     try {
       const res = await createManualMaterial(payload);
-      if (res.fromMock) setIsMockMode(true);
       setManualModalOpen(false);
       await refreshAllData();
 
@@ -709,7 +686,6 @@ export function SourcesPage() {
     setSavingMaterial(true);
     try {
       const res = await updateMaterial(materialId, payload);
-      if (res.fromMock) setIsMockMode(true);
       invalidateCache('sources:');
       invalidateCache('studio:');
       invalidateCache('topics:');
@@ -730,7 +706,6 @@ export function SourcesPage() {
     setEnrichingMaterialId(material.id);
     try {
       const res = await enrichMaterialContent(material.id);
-      if (res.fromMock) setIsMockMode(true);
       invalidateCache('sources:');
       invalidateCache('studio:');
       invalidateCache('topics:');
@@ -774,8 +749,7 @@ export function SourcesPage() {
 
     setDeletingMaterialId(material.id);
     try {
-      const res = await deleteMaterial(material.id);
-      if (res.fromMock) setIsMockMode(true);
+      await deleteMaterial(material.id);
       invalidateCache('sources:');
       invalidateCache('topics:');
       invalidateCache('studio:');
@@ -800,7 +774,6 @@ export function SourcesPage() {
     setConvertingMaterialId(material.id);
     try {
       const res = await convertMaterialToTopic(material.id);
-      if (res.fromMock) setIsMockMode(true);
       navigate(`/studio?topicId=${res.data.topic_id}`);
     } catch (err) {
       setFeedback({
@@ -872,11 +845,6 @@ export function SourcesPage() {
         }
       />
 
-      {isMockMode ? (
-        <p className="text-[12px] text-[#92918b]">
-          当前正在使用内置示例数据预览，连接本地服务后可实时拉取真实 RSS 与网页全文。
-        </p>
-      ) : null}
 
       {/* 按需展开的定时自动采集调度控制条 */}
       {schedulerExpanded ? (

@@ -1,4 +1,4 @@
-import { apiRequestWithFallback } from '@/shared/api';
+import { requestData } from '@/shared/api';
 import type { WeeklyTargetSetting } from '@/shared/types';
 
 export const DEFAULT_WEEKLY_TARGET = 5;
@@ -105,32 +105,17 @@ export function subscribeWeeklyTargetUpdated(
 
 export async function fetchWeeklyTarget(): Promise<{
   data: WeeklyTargetSetting;
-  fromMock: boolean;
 }> {
-  return apiRequestWithFallback<WeeklyTargetSetting>(
-    '/articles/weekly-target',
-    () => ({
-      weekly_target: readCachedWeeklyTarget(),
-      published_count: 1,
-      min: MIN_WEEKLY_TARGET,
-      max: MAX_WEEKLY_TARGET,
-    })
-  );
+  return requestData<WeeklyTargetSetting>(
+    '/articles/weekly-target');
 }
 
 export async function updateWeeklyTarget(
   weeklyTarget: number
-): Promise<{ data: WeeklyTargetSetting; fromMock: boolean }> {
+): Promise<{ data: WeeklyTargetSetting }> {
   const safeTarget = clampWeeklyTarget(weeklyTarget);
-  const res = await apiRequestWithFallback<WeeklyTargetSetting>(
-    '/articles/weekly-target',
-    () => ({
-      weekly_target: safeTarget,
-      published_count: 1,
-      min: MIN_WEEKLY_TARGET,
-      max: MAX_WEEKLY_TARGET,
-    }),
-    {
+  const res = await requestData<WeeklyTargetSetting>(
+    '/articles/weekly-target', {
       method: 'PUT',
       body: JSON.stringify({ weekly_target: safeTarget }),
     }
@@ -138,7 +123,7 @@ export async function updateWeeklyTarget(
 
   emitWeeklyTargetUpdated({
     weeklyTarget: res.data.weekly_target,
-    publishedCount: res.fromMock ? undefined : res.data.published_count,
+    publishedCount: res.data.published_count,
   });
 
   return res;

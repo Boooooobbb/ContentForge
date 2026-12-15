@@ -26,7 +26,6 @@ from app.core.image_gen import (
 )
 from app.core.llm import (
     DRAFT_VARIANT_ANGLES,
-    MockLLMClient,
     OpenAICompatibleLLMClient,
     get_llm_client,
 )
@@ -56,9 +55,8 @@ MAX_IMAGES_PER_ARTICLE = 12
 _VARIANT_EDIT_FIELDS = ("title", "title_options", "outline", "content_markdown")
 _ANNOTATION_CONTEXT_CHARS = 500
 _ANNOTATION_SPAN_NOT_FOUND = "未能在当前正文中定位到标注片段，请重新选中文本后添加标注"
-_BUILTIN_DRAFT_METHODS = (MockLLMClient.generate_draft, OpenAICompatibleLLMClient.generate_draft)
+_BUILTIN_DRAFT_METHODS = (OpenAICompatibleLLMClient.generate_draft,)
 _BUILTIN_VARIANT_METHODS = (
-    MockLLMClient.generate_draft_variants,
     OpenAICompatibleLLMClient.generate_draft_variants,
 )
 

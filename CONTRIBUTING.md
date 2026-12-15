@@ -163,7 +163,7 @@ npm run build
 1. **`backend-check`**：基于 `astral-sh/setup-uv` 在 `backend/` 下依次执行：
    - `uv sync`
    - `uv run ruff check .`
-   - `uv run pytest`（在 `LLM_MODE=mock` 下运行全模块 API 契约与闭环测试）
+   - `uv run pytest`（使用独立测试数据运行全模块 API 契约与闭环测试）
 2. **`frontend-check`**：基于 Node 20 在 `frontend/` 下依次执行：
    - `npm install`
    - `npx tsc --noEmit`（严格模式零类型错误）
@@ -175,4 +175,3 @@ npm run build
 
 - **严禁提交密钥与本地库**：`.env`、真实 `LLM_API_KEY`、`backend/data/*.db` 均已在 `.gitignore` 中排除，若误暂存请立刻 `git reset` 并吊销已泄露 Key。
 - **不引入不兼容 Python 3.13/3.14 的旧依赖**：后端解析 RSS/Atom 统一使用 `httpx` + Python 标准库 `xml.etree.ElementTree`，禁止添加 `feedparser` 等在最新 Python 版本下破损的包。
-- **保持 Mock 模式 100% 可演示**：任何新增 AI 能力必须同时在 `MockLLMClient` 中提供可用的中文模拟实现，保证无外网/无 Key 环境下的单测与演示永不中断。

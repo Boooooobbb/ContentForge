@@ -1,11 +1,11 @@
 # ContentForge · 每日图文工作台
 
-> **GitHub 仓库**：`https://github.com/huaichuan-li/ContentForge.git`  
+> **GitHub 仓库**：`https://github.com/Boooooobbb/ContentForge.git`
 > **线上预览（Vercel）**：`https://contentforge-pi-olive.vercel.app`（交互 API 文档：`/docs`）
 
 面向公众号与深度图文创作者的一体化每日图文写作工作台（基于《[图文线中台-流程与功能.pdf](./图文线中台-流程与功能.pdf)》设计）。
 
-系统聚焦 **「多维选题直出 + 爆款结构骨皮分离 + 事实溯源防幻觉 + AI 配图与专注写作 + 轻量周度闭环」**，采用暖羊皮纸极简阅读与写作风格（`#faf8f5` 暖羊皮纸画布 + `#fdfbfa` 柔纸卡片 + 克制单一深青强调色 `#016a71`），全站统一支持侧边导航栏收起/展开，内置确定性中文 `mock` 模式、`OpenAICompatibleLLMClient`（支持 DeepSeek 及各类 OpenAI 兼容模型）与可插拔 AI 生图抽象层（默认 SVG 占位预览，支持随时接入 OpenAI 兼容生图接口），支持本地 SQLite 开箱即用，也支持通过 Vercel Services + Neon Postgres 一键生产部署。
+系统聚焦 **「多维选题直出 + 爆款结构骨皮分离 + 事实溯源防幻觉 + AI 配图与专注写作 + 轻量周度闭环」**，采用暖羊皮纸极简阅读与写作风格（`#faf8f5` 暖羊皮纸画布 + `#fdfbfa` 柔纸卡片 + 克制单一深青强调色 `#016a71`），全站统一支持侧边导航栏收起/展开，集成`OpenAICompatibleLLMClient`（支持 DeepSeek 及各类 OpenAI 兼容模型）与可插拔 AI 生图抽象层（默认 SVG 占位预览，支持随时接入 OpenAI 兼容生图接口），支持本地 SQLite 开箱即用，也支持通过 Vercel Services + Neon Postgres 一键生产部署。
 
 ---
 
@@ -21,13 +21,13 @@
   - **可插拔 AI 配图工作流**：右栏 `AI 配图` 面板与专注模式抽屉支持基于文章标题/大纲/选中片段一键生成配图提示词，提供 `2.35:1`（公众号封面）、`16:9`（横版插图）、`4:3`（卡片配图）、`1:1`（方形配图）4 种比例与「编辑极简」「信息概念图」「暖调插画」「质感摄影」4 种风格预设，支持插入光标处 / 文首 / 文末、Markdown 安全预览与公众号 HTML 配图导出，生成历史按文章持久化至 `runtime_kv`；
   - **便捷精修与发布交付**：支持 `Ctrl+S` / `Cmd+S` 保存、实时字数与预计阅读时间统计、一键复制公众号富文本排版 HTML 及导出 `.md` 文件。
 - **稿件与复盘（`/articles`）**
-  - **自定义每周发布目标**：支持在全局左侧导航栏底部或页头进度胶囊随时设定每周目标（`1–50` 篇，默认 `5` 篇），跨页面即时联动并持久化至数据库 `runtime_kv`（离线演示模式同步缓存在浏览器 `localStorage`）；
+  - **自定义每周发布目标**：支持在全局左侧导航栏底部或页头进度胶囊随时设定每周目标（`1–50` 篇，默认 `5` 篇），跨页面即时联动并持久化至数据库 `runtime_kv`；
   - **轻量周复盘闭环**：记录公众号正式发布链接、「好 / 一般 / 差」自评（支持清空）与一句话复盘；按模板分组回顾表现，支持一键停用弱模板，或将高赞已发文章送回模板库提炼新结构资产。
 - **写作模板（`/templates`）**
   - **4 类核心骨架**：内置快讯速评、深度拆解、工具实测、观点对垒四类实战骨架，支持独立配置本 IP 语气风格与禁用词；
   - **「从爆款图文提炼」4 步闭环**：粘贴 1–3 篇同类型标杆长文 → 多篇求同、去内容化抽骨架并附拆解依据 → 人工校准并绑定本 IP 风格 → 选历史话题试写预览验证后启用。
 - **订阅与素材（`/sources`）**
-  - **诚实可靠的 RSS/Atom 并发抓取**：支持 GBK/UTF-8 编码容错、HTTP 304 `ETag` / `Last-Modified` 缓存复用、仅 `mock://` 返回测试条目（真实源失败如实报错，零假数据污染）、SSRF 防护与本地代理 Fake-IP 兼容；
+  - **诚实可靠的 RSS/Atom 并发抓取**：支持 GBK/UTF-8 编码容错、HTTP 304 `ETag` / `Last-Modified` 缓存复用、抓取失败时返回错误、SSRF 防护与本地代理 Fake-IP 兼容；
   - **微信公众号与网页解析**：内置 `#js_content` 与通用网页正文抽取、URL 与中文标题混合去重、素材池单条编辑 / 补全全文 / 一键转选题、OPML 批量导入导出；
   - **健康度与云端抓取入口**：持久化记录各订阅源抓取健康度与历史日志，并预留受 `CRON_SECRET` 保护的 `POST /api/v1/sources/cron/fetch-due` 云端定时触发接口。
 - **全站一致的侧边栏交互**
@@ -81,7 +81,7 @@
   - 1 张轻量化持久键值表：`runtime_kv`（用于存储每周发布目标 `editorial_settings`、订阅源调度与健康历史 `sources_state`、工作台文章配图记录等运行时数据）；
   - 本地默认使用 SQLite（`backend/data/contentforge.db`），生产环境支持 PostgreSQL / Neon（自动识别 `DATABASE_URL`、`DATABASE_URL_POOLED`、`POSTGRES_URL` 并规范化为 `postgresql+psycopg://`）。
 - **AI 抽象层**：
-  - 文本生成：`backend/app/core/llm.py` 统一封装 `MockLLMClient`（默认零成本运行）与 `OpenAICompatibleLLMClient`（兼容 DeepSeek、OpenAI、OpenRouter、通义千问、豆包等）；
+  - 文本生成：`backend/app/core/llm.py` 统一封装 `OpenAICompatibleLLMClient`（兼容 DeepSeek、OpenAI、OpenRouter、通义千问、豆包等）；
   - AI 配图：`backend/app/core/image_gen.py` 统一封装 `PlaceholderImageClient`（默认生成 SVG 占位预览图，无需 API Key）与 `OpenAICompatibleImageClient`（兼容标准 `/images/generations` 接口）。
 
 ---
@@ -109,11 +109,11 @@ ContentForge/
 │   │   ├── core/                       # 核心基础设施
 │   │   │   ├── config.py               # Pydantic Settings 与 Postgres URL 规范化
 │   │   │   ├── database.py             # SQLAlchemy Engine / Session 与幂等初始化
-│   │   │   ├── llm.py                  # MockLLMClient + OpenAICompatibleLLMClient
+│   │   │   ├── llm.py                  # OpenAICompatibleLLMClient
 │   │   │   ├── image_gen.py            # PlaceholderImageClient + OpenAICompatibleImageClient
 │   │   │   ├── models.py               # 6 张业务表 + RuntimeKV ORM 模型
 │   │   │   ├── responses.py            # 统一响应封套 {code, message, data} 与枚举
-│   │   │   └── seed.py                 # 幂等中文演示种子数据
+│   │   │   └── seed.py                 # 内置订阅源与模板初始化
 │   │   └── modules/                    # 按业务域划分的后端模块
 │   │       ├── sources/                # router / schemas / service / scheduler / state_store / web_extractor
 │   │       ├── topics/                 # router / schemas / service
@@ -134,8 +134,7 @@ ContentForge/
     └── src/
         ├── App.tsx                     # 应用路由（/ -> /topics）
         ├── shared/                     # 共享底座（暖羊皮纸主题组件与状态同步）
-        │   ├── api.ts                  # API 请求与离线 Mock 自动回退
-        │   ├── mockData.ts             # 本地演示兜底数据
+        │   ├── api.ts                  # API 请求与错误处理
         │   ├── types.ts                # 前后端共享 TypeScript 类型
         │   ├── weeklyTarget.ts         # 每周目标校验、localStorage 缓存与跨组件事件总线
         │   ├── components/             # 统一 UI 原语（Button / Card / PillChip / Modal 等）
@@ -160,11 +159,11 @@ ContentForge/
 ### 1. 克隆仓库并准备环境变量
 
 ```bash
-git clone https://github.com/huaichuan-li/ContentForge.git
+git clone https://github.com/Boooooobbb/ContentForge.git
 cd ContentForge
 ```
 
-在仓库根目录复制环境变量模板（默认即为开箱即用的 `LLM_MODE=mock` + `AUTO_SEED=true`）：
+复制环境变量模板后，请设置模型地址、名称和 API Key。
 
 ```bash
 # macOS / Linux
@@ -184,7 +183,7 @@ uv sync
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
-首次启动会自动初始化 SQLite 数据库 `backend/data/contentforge.db` 并幂等写入中文演示数据（基础模板、订阅源、原始素材、今日简报与示例稿件）。
+首次启动会初始化数据库、AIHOT 订阅源和内置写作模板。素材、选题和稿件由实际采集或编辑产生。
 
 - Swagger 交互文档：`http://localhost:8000/docs`
 - 健康检查：`http://localhost:8000/api/v1/health`
@@ -218,7 +217,7 @@ npm run typecheck
 npm run build
 ```
 
-> **离线预览说明**：前端内置 `apiRequestWithFallback` 容错机制与每周目标 `localStorage` 缓存。即使未启动后端，左侧栏底部会提示「演示模式」并回退至本地演示数据，界面浏览与基础交互仍可正常体验。
+> 后端不可用时，侧栏会提示连接失败。请求失败时不会生成示例内容或模拟保存成功。
 
 ---
 
@@ -230,11 +229,10 @@ npm run build
 
 | 模式 | 配置示例 | 说明与适用场景 |
 | --- | --- | --- |
-| **Mock 模式（默认）** | `LLM_MODE=mock` | 零成本、离线可跑完整闭环与 CI 测试，确定性生成结构化中文内容与素材引用标注 |
 | **DeepSeek API（推荐）** | `LLM_MODE=openai`（或 `deepseek`）<br/>`LLM_API_KEY=sk-你的Key`<br/>`LLM_BASE_URL=https://api.deepseek.com/v1`<br/>`LLM_MODEL=deepseek-chat` | 接入真实大模型进行每日选题与成稿；也可按需改用 `deepseek-reasoner` |
 | **其他 OpenAI 兼容接口** | `LLM_MODE=openai`<br/>`LLM_API_KEY=sk-...`<br/>`LLM_BASE_URL=https://api.openai.com/v1`<br/>`LLM_MODEL=gpt-4o-mini` | 兼容 OpenAI、OpenRouter、通义千问、豆包及各类中转聚合网关 |
 
-- 默认请求超时 `LLM_TIMEOUT_SECONDS=120.0`，默认 `LLM_FALLBACK_TO_MOCK=false`（真实 API 异常时明确提示错误，便于排查 Key / 额度问题；如需自动兜底回退可设为 `true`）。
+- 请求超时默认值为 120 秒。模型调用失败时显示错误，请检查 API Key、额度和网络。
 
 ### 2. AI 生图接口（可插拔）
 
@@ -261,14 +259,12 @@ npm run build
 | 变量名 | 必填 | 示例值 / 说明 |
 | --- | :---: | --- |
 | `DATABASE_URL` | 是 | Neon / PostgreSQL 连接串（如 `postgresql://...sslmode=require`，后端会自动转为 `postgresql+psycopg://`；支持 `DATABASE_URL_POOLED` / `POSTGRES_URL`） |
-| `LLM_MODE` | 推荐 | `mock`（默认）、`openai` 或 `deepseek` |
+| `LLM_MODE` | 推荐 | `openai`（默认） 或 `deepseek` |
 | `LLM_API_KEY` | 条件必填 | 使用真实大模型时填写对应服务商 API Key（建议勾选 Vercel **Sensitive**） |
 | `LLM_BASE_URL` | 条件必填 | OpenAI 兼容地址（如 DeepSeek 填 `https://api.deepseek.com/v1`） |
 | `LLM_MODEL` | 条件必填 | 模型名称（如 `deepseek-chat`、`gpt-4o-mini`） |
-| `LLM_FALLBACK_TO_MOCK` | 可选 | `false`（默认，显式返回真实接口错误）或 `true` |
 | `IMAGE_MODE` | 可选 | `placeholder`（默认，SVG 占位图）或 `openai_compatible`（真实生图接口） |
 | `IMAGE_API_KEY` / `IMAGE_BASE_URL` / `IMAGE_MODEL` | 条件必填 | `IMAGE_MODE=openai_compatible` 时填写对应生图服务的密钥、兼容接口地址与模型名 |
-| `AUTO_SEED` | 可选 | `true`（首次连接空库时自动初始化基础模板与示例数据）或 `false` |
 | `CRON_SECRET` | 可选 | 配置后可通过 `Authorization: Bearer <CRON_SECRET>` 鉴权调用 `POST /api/v1/sources/cron/fetch-due`，由外部 Cron 服务定时抓取到期 RSS 订阅源 |
 | `DEFAULT_IP_NAME` / `DEFAULT_IP_KEYWORDS` | 可选 | 自定义账号定位名称与相关度打分关键词（逗号分隔或 JSON 数组） |
 

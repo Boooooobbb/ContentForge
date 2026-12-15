@@ -10,13 +10,13 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sample_data import seed_database
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings, _normalize_database_url
 from app.core.database import Base
 from app.core.models import Material, Source, TopicBriefing, TopicMaterialLink, today_str
-from app.core.seed import seed_database
 from app.main import app
 from app.modules.sources import router as sources_router_mod
 from app.modules.sources import service, state_store, web_extractor
@@ -532,7 +532,7 @@ def test_source_material_counts_mixed_batch_and_fetch_due(
         SourceCreate(
             name="到期测试源 Alpha",
             source_type="rss",
-            url="mock://due-source-test",
+            url="https://fixture.example.org/due-source-test",
             fetch_interval_minutes=60,
             tags=["独家标签XYZ", "Agent"],
             weight=10,
@@ -556,7 +556,7 @@ def test_source_material_counts_mixed_batch_and_fetch_due(
         SourceCreate(
             name="未到期测试源 Beta",
             source_type="rss",
-            url="mock://fresh-source-test",
+            url="https://fixture.example.org/fresh-source-test",
             fetch_interval_minutes=360,
             tags=["工作流"],
             weight=2,
@@ -574,7 +574,7 @@ def test_source_material_counts_mixed_batch_and_fetch_due(
     monkeypatch.setattr(web_extractor.httpx, "AsyncClient", lambda **_kw: fail_client)
     monkeypatch.setattr(web_extractor.socket, "getaddrinfo", lambda *_a, **_kw: [])
 
-    # fetch_due_sources runs both due sources (1 mock fallback + 1 failed https -> mixed!)
+    # fetch_due_sources runs both due sources (1 fixture + 1 failed https -> mixed!)
     due_res = _run_coro(service.fetch_due_sources(db_session))
     assert due_res["due_count"] == 2
     assert due_res["sources_processed"] == 2

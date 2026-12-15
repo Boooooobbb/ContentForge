@@ -104,7 +104,6 @@ interface StudioPageCache {
   topics: TopicBriefing[];
   imageConfig: StudioImageConfig | null;
   images: StudioGeneratedImage[];
-  fromMock: boolean;
 }
 
 function makeStudioCacheKey(topicId: number | null, articleId: number | null): string {
@@ -159,7 +158,6 @@ export function StudioPage() {
   );
 
   const [loading, setLoading] = useState<boolean>(() => !initialCache);
-  const [fromMock, setFromMock] = useState<boolean>(() => initialCache?.fromMock ?? false);
   const [allTopics, setAllTopics] = useState<TopicBriefing[]>(
     () => initialCache?.topics ?? [],
   );
@@ -314,12 +312,10 @@ export function StudioPage() {
       topicsData: TopicBriefing[],
       imgCfg: StudioImageConfig | null,
       images: StudioGeneratedImage[],
-      mockFlag: boolean,
     ) => {
       const strictlyActive = ctx.active_templates.filter(
         (tpl) => tpl.status === 'active',
       );
-      setFromMock(mockFlag);
       setAllTopics(topicsData);
       setTopic(ctx.topic);
       setAvailableMaterials(ctx.available_materials);
@@ -348,7 +344,6 @@ export function StudioPage() {
           cached.topics,
           cached.imageConfig,
           cached.images,
-          cached.fromMock,
         );
         setLoading(false);
       } else {
@@ -365,10 +360,10 @@ export function StudioPage() {
         const ctx = ctxRes.data;
         const currentArticle = ctx.article;
         const needsImagesFetch = Boolean(
-          currentArticle && !ctxRes.fromMock && ctx.images === undefined,
+          currentArticle && ctx.images === undefined,
         );
         const needsAnnotationsFetch = Boolean(
-          currentArticle && !ctxRes.fromMock && currentArticle.annotations === undefined,
+          currentArticle && currentArticle.annotations === undefined,
         );
         const needsImgCfgFetch = ctx.image_config === undefined;
 
@@ -398,21 +393,18 @@ export function StudioPage() {
         };
         const resolvedImgCfg = ctx.image_config ?? imgCfgRes?.data ?? null;
         const resolvedImages = ctx.images ?? imagesResult?.data ?? [];
-        const resolvedMock = ctxRes.fromMock || topicsRes.fromMock;
 
         applyStudioState(
           resolvedCtx,
           topicsRes.data,
           resolvedImgCfg,
           resolvedImages,
-          resolvedMock,
         );
         setCached<StudioPageCache>(cacheKey, {
           ctx: resolvedCtx,
           topics: topicsRes.data,
           imageConfig: resolvedImgCfg,
           images: resolvedImages,
-          fromMock: resolvedMock,
         });
       } catch (err) {
         if (signal.aborted) return;
@@ -462,10 +454,6 @@ export function StudioPage() {
     [activeTemplates, selectedTemplateId],
   );
 
-  const selectedMaterials = useMemo(() => {
-    const idSet = new Set(selectedMaterialIds);
-    return availableMaterials.filter((m) => idSet.has(m.id));
-  }, [availableMaterials, selectedMaterialIds]);
 
   const charCount = draftMarkdown.replace(/\s+/g, '').length;
 
@@ -572,12 +560,11 @@ export function StudioPage() {
         style_preset: stylePreset,
         memory_id: useMemory ? memoryId : undefined,
       };
-      const fallbackDeps = { topic, materials: selectedMaterials, template: selectedTemplate };
+
       const res = article
-        ? await regenerateStudioArticle(article.id, inputs, { ...fallbackDeps, existingArticle: article })
-        : await generateStudioDraft({ ...inputs, topic_id: topic.id }, fallbackDeps);
+        ? await regenerateStudioArticle(article.id, inputs)
+        : await generateStudioDraft({ ...inputs, topic_id: topic.id });
       if (!isCurrentMutation()) return;
-      setFromMock((prev) => prev || res.fromMock);
       invalidateCache('studio:');
       invalidateCache('articles:');
       invalidateCache('topics:');
@@ -616,16 +603,9 @@ export function StudioPage() {
           length_preset: lengthPreset,
           style_preset: stylePreset,
           memory_id: useMemory ? memoryId : undefined,
-        },
-        {
-          existingArticle: article,
-          topic,
-          materials: selectedMaterials,
-          template: targetTemplate,
-        },
+        }
       );
       if (!isCurrentMutation()) return;
-      setFromMock((prev) => prev || res.fromMock);
       invalidateCache('studio:');
       invalidateCache('articles:');
       if (nextTemplateId !== null) setSelectedTemplateId(nextTemplateId);
@@ -654,20 +634,17 @@ export function StudioPage() {
       status: draftStatus,
       personal_viewpoint: personalViewpoint.trim(),
     };
-    const res = await saveStudioArticle(currentArticle.id, payload, currentArticle);
+    const res = await saveStudioArticle(currentArticle.id, payload);
     if (!isCurrentMutation()) return null;
-    setFromMock((prev) => prev || res.fromMock);
     invalidateCache('studio:');
     invalidateCache('articles:');
-    if (res.data.status === 'published' && !res.fromMock) {
-      void fetchWeeklyTarget().then(({ data, fromMock: targetMock }) => {
-        if (!targetMock) {
+    if (res.data.status === 'published') {
+      void fetchWeeklyTarget().then(({ data }) => {
           emitWeeklyTargetUpdated({
             weeklyTarget: data.weekly_target,
             publishedCount: data.published_count,
           });
-        }
-      });
+      }).catch(() => setFeedback({ variant: 'error', message: '稿件已保存，但未能刷新本周进度。' }));
     }
     setArticle(res.data);
     setDraftTitle(res.data.title);
@@ -709,8 +686,7 @@ export function StudioPage() {
     if (!article || publishing) return;
     setPublishing(true);
     try {
-      const res = await backfillArticlePublish(id, payload, article);
-      if (res.fromMock) throw new Error('未连接到服务器，终稿未保存。');
+      const res = await backfillArticlePublish(id, payload);
       const updated = res.data;
       setArticle({ ...article, ...updated });
       setDraftStatus(updated.status);
@@ -721,7 +697,7 @@ export function StudioPage() {
       setFeedback({ variant: 'success', message: publicationMessage(updated.writing_report) });
       void fetchWeeklyTarget().then(({ data }) => emitWeeklyTargetUpdated({
         weeklyTarget: data.weekly_target, publishedCount: data.published_count,
-      }));
+      })).catch(() => setFeedback({ variant: 'error', message: '稿件已保存，但未能刷新本周进度。' }));
     } catch (error) {
       setFeedback({variant: 'error', message: error instanceof Error ? error.message : '终稿保存失败'});
       throw error;
@@ -763,11 +739,7 @@ export function StudioPage() {
       const saved = hasUnsavedChanges ? await persistEditor(article) : article;
       if (!saved) return;
 
-      const exportRes = await exportStudioArticleWechat(article.id, {
-        title: saved.title,
-        content_markdown: saved.content_markdown,
-        citations: saved.citations,
-      });
+      const exportRes = await exportStudioArticleWechat(article.id);
       if (!isCurrentMutation()) return;
 
       const mode = await copyWechatRichText(
@@ -807,9 +779,8 @@ export function StudioPage() {
         current_title_options: article.title_options,
         current_outline: draftOutline,
         current_content_markdown: draftMarkdown,
-      }, article);
+      });
       if (!isCurrentMutation()) return false;
-      setFromMock((prev) => prev || res.fromMock);
       invalidateCache('studio:');
       setArticle({ ...res.data, annotations: res.data.annotations ?? annotations });
       setDraftTitle(res.data.title);
@@ -863,10 +834,8 @@ export function StudioPage() {
 
   const updateAnnotationRevision = (
     data: { article: Article; annotations: ArticleAnnotation[] },
-    fromFallback: boolean,
     hasRevision: boolean,
   ) => {
-    setFromMock((prev) => prev || fromFallback);
     invalidateCache('studio:');
     setArticle({ ...data.article, annotations: data.annotations });
     if (hasRevision) {
@@ -887,7 +856,6 @@ export function StudioPage() {
       created = true;
       const nextAnnotations = [...annotations, res.data];
       const annotatedArticle = { ...article, annotations: nextAnnotations };
-      setFromMock((prev) => prev || res.fromMock);
       invalidateCache('studio:');
       setArticle(annotatedArticle);
       setActiveAnnotationId(res.data.id);
@@ -900,10 +868,10 @@ export function StudioPage() {
       setApplyingAnnotationId(res.data.id);
       setIsCreatingAnnotation(false);
       const applied = await applyStudioArticleAnnotation(
-        article.id, res.data.id, { content_markdown: draftMarkdown }, annotatedArticle, nextAnnotations,
+        article.id, res.data.id, { content_markdown: draftMarkdown }
       );
       if (!isCurrentMutation()) return false;
-      updateAnnotationRevision(applied.data, applied.fromMock, true);
+      updateAnnotationRevision(applied.data, true);
       setFeedback({ variant: 'success', message: '已改写选中片段。' });
       return true;
     } catch (err) {
@@ -925,10 +893,10 @@ export function StudioPage() {
     setFeedback(null);
     try {
       const res = await applyStudioArticleAnnotation(
-        article.id, annotation.id, { content_markdown: draftMarkdown, comment }, article, annotations,
+        article.id, annotation.id, { content_markdown: draftMarkdown, comment }
       );
       if (!isCurrentMutation()) return;
-      updateAnnotationRevision(res.data, res.fromMock, true);
+      updateAnnotationRevision(res.data, true);
       setActiveAnnotationId(annotation.id);
       setFeedback({ variant: 'success', message: '已按建议改写此段。' });
     } catch (err) {
@@ -948,11 +916,11 @@ export function StudioPage() {
     setFeedback(null);
     try {
       const res = await applyAllStudioArticleAnnotations(
-        article.id, { content_markdown: draftMarkdown, variant_id: selectedVariantId }, article, annotations,
+        article.id, { content_markdown: draftMarkdown, variant_id: selectedVariantId }
       );
       if (!isCurrentMutation()) return;
       const { applied_count: appliedCount, skipped_ids: skippedIds } = res.data;
-      updateAnnotationRevision(res.data, res.fromMock, appliedCount > 0);
+      updateAnnotationRevision(res.data, appliedCount > 0);
       setFeedback({
         variant: skippedIds.length ? 'warning' : 'success',
         message: skippedIds.length
@@ -988,11 +956,10 @@ export function StudioPage() {
           content_markdown: restoredMarkdown,
           status: article.status,
           personal_viewpoint: article.personal_viewpoint,
-        }, article);
+        });
         restoredAnnotations.current.add(undoKey);
         if (!isCurrentMutation()) return;
         currentArticle = saved.data;
-        setFromMock((prev) => prev || saved.fromMock);
         invalidateCache('studio:');
         setArticle(currentArticle);
         setDraftMarkdown(currentArticle.content_markdown);
@@ -1000,13 +967,12 @@ export function StudioPage() {
         setEditorCursorPos(null);
       }
 
-      const res = await deleteStudioArticleAnnotation(article.id, annotation.id, currentArticle.annotations ?? annotations);
+      const res = await deleteStudioArticleAnnotation(article.id, annotation.id);
       if (!res.data.deleted && res.data.annotations.some((item) => item.id === annotation.id)) {
         throw new Error('未能删除该标注，请重试。');
       }
       restoredAnnotations.current.delete(undoKey);
       if (!isCurrentMutation()) return;
-      setFromMock((prev) => prev || res.fromMock);
       invalidateCache('studio:');
       setArticle({ ...currentArticle, annotations: res.data.annotations });
       setActiveAnnotationId((current) => current === annotation.id ? null : current);
@@ -1055,7 +1021,6 @@ export function StudioPage() {
     setFeedback(null);
     try {
       const res = await generateStudioImage(payload);
-      setFromMock((prev) => prev || res.fromMock);
       invalidateCache('studio:');
       setArticleImages((prev) => [res.data, ...prev]);
       setFeedback({
@@ -1302,13 +1267,8 @@ export function StudioPage() {
       {/* Slim Dismissible Notice Strip */}
       <PublishBackfillModal open={publishOpen} article={article} submitting={publishing}
         onClose={() => setPublishOpen(false)} onSubmit={publish} />
-      {(fromMock || feedback) && (
+      {feedback && (
         <div className="shrink-0 space-y-2 border-b border-[#e5e3de] bg-[#faf8f5] px-4 py-2">
-          {fromMock && (
-            <NoticeBanner variant="info" title="演示模式">
-              当前使用本地演示数据；线上接入后端后可实时调用真实模型起草与溯源保存。
-            </NoticeBanner>
-          )}
           {feedback && (
             <NoticeBanner
               variant={feedback.variant}

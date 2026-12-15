@@ -9,11 +9,12 @@ from typing import Any
 
 import httpx
 import pytest
+from fake_llm import MockLLMClient
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
-from app.core.llm import MockLLMClient, OpenAICompatibleLLMClient
+from app.core.llm import OpenAICompatibleLLMClient
 from app.modules.studio import service
 
 STUDIO = "/api/v1/studio"
@@ -152,9 +153,6 @@ def test_openai_variant_failures_translate_or_fall_back(monkeypatch: pytest.Monk
         asyncio.run(adapter.generate_draft_variants(TOPIC, MATERIALS, TEMPLATE, variant_count=2))
     assert failure.value.status_code == 504
     assert calls == {"var_1": 2, "var_2": 2}
-    adapter.fallback_to_mock = True
-    fallback = asyncio.run(adapter.generate_draft_variants(TOPIC, MATERIALS, TEMPLATE, variant_count=2))
-    assert [draft["label"] for draft in fallback] == VARIANT_LABELS[:2]
 
 
 def test_selection_adapters_follow_comment_and_preserve_citations(

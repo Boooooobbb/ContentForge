@@ -8,12 +8,12 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sample_data import seed_database
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.database import Base
 from app.core.models import RuntimeKV
-from app.core.seed import seed_database
 from app.main import app
 from app.modules.articles import router as articles_router
 from app.modules.articles import service

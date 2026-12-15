@@ -72,7 +72,7 @@ def test_module1_sources_crud_fetch_dedup_and_manual(client: TestClient) -> None
             json={
                 "name": "测试 AI 效率 RSS",
                 "source_type": "rss",
-                "url": "mock://test-ai-feed",
+                "url": "https://fixture.example.org/test-ai-feed",
                 "fetch_interval_minutes": 120,
                 "tags": ["AI", "效率工具"],
                 "ip_topic": "AI 提效实战派",
@@ -99,7 +99,7 @@ def test_module1_sources_crud_fetch_dedup_and_manual(client: TestClient) -> None
     toggled_on = _assert_ok(client.patch(f"/api/v1/sources/{source_id}/toggle"))
     assert toggled_on["is_active"] is True
 
-    # First fetch inserts fallback items; second fetch deduplicates them
+    # First fetch inserts fixture items; second fetch deduplicates them
     first_fetch = _assert_ok(client.post(f"/api/v1/sources/{source_id}/fetch"))
     assert first_fetch["source_id"] == source_id
     assert first_fetch["fetched_count"] >= 2

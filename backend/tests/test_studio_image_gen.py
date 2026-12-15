@@ -8,6 +8,7 @@ from typing import Any, Self
 import httpx
 import pytest
 from fastapi import HTTPException
+from sample_data import seed_database
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -15,7 +16,6 @@ from app.core import image_gen
 from app.core.config import settings
 from app.core.database import Base
 from app.core.models import Article
-from app.core.seed import seed_database
 from app.main import health_check
 from app.modules.studio import router as studio_router
 from app.modules.studio import service as studio_service

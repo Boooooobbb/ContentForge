@@ -22,7 +22,7 @@ from app.modules.topics.router import router as topics_router
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize database schema and idempotently seed demo data on startup."""
+    """Initialize database schema and built-in resources on startup."""
     ensure_initialized()
     yield
 
@@ -53,8 +53,8 @@ def health_check() -> dict[str, Any]:
         {
             "status": "ok",
             "llm_mode": mode,
-            "llm_model": settings.LLM_MODEL if is_live_llm else "mock",
-            "llm_configured": (not is_live_llm) or bool(settings.LLM_API_KEY.strip()),
+            "llm_model": settings.LLM_MODEL if is_live_llm else None,
+            "llm_configured": is_live_llm and bool(settings.LLM_API_KEY.strip()),
             "image_mode": image_status["mode"],
             "image_configured": image_status["configured"],
             "database": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgres",

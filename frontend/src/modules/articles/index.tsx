@@ -98,14 +98,12 @@ const ARTICLES_WEEKLY_CACHE_KEY = 'articles:weekly';
 
 interface ArticlesListCache {
   items: Article[];
-  allArticlesCache: Article[];
   meta: {
     total: number;
     published_count: number;
     weekly_target: number;
   };
   templates: Template[];
-  fromMock: boolean;
 }
 
 export function ArticlesPage() {
@@ -118,9 +116,6 @@ export function ArticlesPage() {
   const [templateFilter, setTemplateFilter] = useState<string>('');
 
   const [articles, setArticles] = useState<Article[]>(() => cachedInit?.items ?? []);
-  const [allArticlesCache, setAllArticlesCache] = useState<Article[]>(
-    () => cachedInit?.allArticlesCache ?? [],
-  );
   const [meta, setMeta] = useState<{
     total: number;
     published_count: number;
@@ -139,7 +134,6 @@ export function ArticlesPage() {
 
   const [loadingList, setLoadingList] = useState<boolean>(() => !cachedInit);
   const [loadingWeekly, setLoadingWeekly] = useState<boolean>(false);
-  const [fromMock, setFromMock] = useState<boolean>(() => cachedInit?.fromMock ?? false);
   const [feedback, setFeedback] = useState<{
     variant: 'info' | 'success' | 'error';
     message: string;
@@ -179,24 +173,18 @@ export function ArticlesPage() {
         fetchTemplatesForFilter(),
       ]);
 
-      const nextFromMock = listRes.fromMock || tplRes.fromMock;
-      setFromMock(nextFromMock);
       setArticles(listRes.data.items);
       setMeta(listRes.data.meta);
-      if (!listRes.fromMock && listRes.data.meta.weekly_target > 0) {
+      if (listRes.data.meta.weekly_target > 0) {
         writeCachedWeeklyTarget(listRes.data.meta.weekly_target);
       }
       setTemplates(tplRes.data);
 
-      // Keep full list cache when unfiltered so offline mock edits stay consistent
       if (isUnfiltered) {
-        setAllArticlesCache(listRes.data.items);
         setCached<ArticlesListCache>(ARTICLES_LIST_CACHE_KEY, {
           items: listRes.data.items,
-          allArticlesCache: listRes.data.items,
           meta: listRes.data.meta,
           templates: tplRes.data,
-          fromMock: nextFromMock,
         });
       }
       return listRes.data.meta;
@@ -210,16 +198,12 @@ export function ArticlesPage() {
   }, [statusFilter, parsedTemplateId]);
 
   const loadWeeklyData = useCallback(
-    async (overrideFallbackArticles?: Article[]) => {
+    async () => {
       if (!getCached<WeeklyReviewGroup[]>(ARTICLES_WEEKLY_CACHE_KEY)) {
         setLoadingWeekly(true);
       }
       try {
-        const res = await fetchWeeklyReview(
-          overrideFallbackArticles ??
-            (allArticlesCache.length > 0 ? allArticlesCache : undefined),
-        );
-        setFromMock((prev) => prev || res.fromMock);
+        const res = await fetchWeeklyReview();
         setWeeklyGroups(res.data);
         setCached(ARTICLES_WEEKLY_CACHE_KEY, res.data);
       } catch (err) {
@@ -229,7 +213,7 @@ export function ArticlesPage() {
         setLoadingWeekly(false);
       }
     },
-    [allArticlesCache],
+    [],
   );
 
   useEffect(() => {
@@ -321,13 +305,10 @@ export function ArticlesPage() {
     setTargetError(null);
     try {
       const res = await updateWeeklyTarget(parsed);
-      setFromMock((prev) => prev || res.fromMock);
       setMeta((prev) => ({
         ...prev,
         weekly_target: res.data.weekly_target,
-        published_count: res.fromMock
-          ? prev.published_count
-          : res.data.published_count,
+        published_count: res.data.published_count,
       }));
       setTargetPopoverOpen(false);
       setFeedback({
@@ -360,8 +341,7 @@ export function ArticlesPage() {
     setFeedback(null);
 
     try {
-      const res = await backfillArticlePublish(articleId, payload, editingArticle);
-      if (res.fromMock && payload.expected_updated_at) throw new Error('未连接到服务器，终稿未保存，请重试。');
+      const res = await backfillArticlePublish(articleId, payload);
       const updated = res.data;
 
       setArticles((prev) => {
@@ -374,38 +354,19 @@ export function ArticlesPage() {
         return next;
       });
 
-      const nextCache =
-        allArticlesCache.length > 0
-          ? allArticlesCache.map((item) =>
-              item.id === updated.id ? { ...item, ...updated } : item,
-            )
-          : [updated];
-      setAllArticlesCache(nextCache);
-
-      if (res.fromMock) {
-        const pubCount = nextCache.filter(
-          (item) => item.status === 'published',
-        ).length;
-        setMeta((prev) => ({ ...prev, published_count: pubCount }));
+      const refreshedMeta = await loadListData();
+      invalidateCache('articles:');
+      invalidateCache('topics:');
+      invalidateCache('studio:');
+      if (refreshedMeta) {
         emitWeeklyTargetUpdated({
-          weeklyTarget: meta.weekly_target,
-          publishedCount: pubCount,
+          weeklyTarget: refreshedMeta.weekly_target,
+          publishedCount: refreshedMeta.published_count,
         });
-      } else {
-        const refreshedMeta = await loadListData();
-        invalidateCache('articles:');
-        invalidateCache('topics:');
-        invalidateCache('studio:');
-        if (refreshedMeta) {
-          emitWeeklyTargetUpdated({
-            weeklyTarget: refreshedMeta.weekly_target,
-            publishedCount: refreshedMeta.published_count,
-          });
-        }
       }
 
       if (activeTab === 'weekly') {
-        await loadWeeklyData(res.fromMock ? nextCache : undefined);
+        await loadWeeklyData();
       }
 
       setEditingArticle(null);
@@ -413,7 +374,7 @@ export function ArticlesPage() {
         variant: 'success',
         message:
           updated.status === 'published'
-            ? (res.fromMock ? '当前仅更新演示数据，未保存写作记忆。' : publicationMessage(updated.writing_report))
+            ? publicationMessage(updated.writing_report)
             : `《${updated.title}》状态与复盘信息已更新。`,
       });
     } catch (err) {
@@ -574,11 +535,6 @@ export function ArticlesPage() {
         }
       />
 
-      {fromMock && (
-        <NoticeBanner variant="info" title="演示模式">
-          当前展示本地演示稿件与复盘记录，筛选、发布回填弹窗与跳转模板库提炼均可完整体验。
-        </NoticeBanner>
-      )}
 
       {feedback && (
         <NoticeBanner

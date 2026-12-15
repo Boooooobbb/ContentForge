@@ -166,48 +166,6 @@ def _parse_feed_xml(xml_text: str) -> list[dict[str, Any]]:
     return parse_feed_document(xml_text)["items"]
 
 
-def _build_fallback_mock_items(source: Source) -> list[dict[str, Any]]:
-    """Deterministic fallback RSS items strictly for `mock://` demonstration/test sources."""
-    today = today_str()
-    slug = hashlib.sha256(f"{source.id}:{source.name}".encode()).hexdigest()[:8]
-    tags = list(source.tags or []) or ["AI", "工作流"]
-    primary_tag = tags[0]
-    base_url = (source.url or f"https://feeds.contentforge.local/{slug}").rstrip("/")
-    now = _utcnow()
-
-    return [
-        {
-            "title": f"【{source.name}】{primary_tag} 实战提效观察：自动化工作流将日常交付耗时压缩 60%",
-            "url": f"{base_url}/articles/{today}-{slug}-1",
-            "summary": (
-                f"来自 {source.name} 的最新深度跟进：多支内容与研发团队通过标准化"
-                f"「模板骨架 + 事实溯源」流水线，将单篇长文与周报生产周期缩短至 30 分钟内。"
-            ),
-            "content": (
-                f"据 {source.name} 今日发布的行业观察，越来越多聚焦「{source.ip_topic}」的创作者"
-                "开始放弃完全自由发散的提示词写法，转而采用「结构模板与事实素材分离」的协作方式。"
-                "实测数据显示，在固定 4 类骨架并绑定原文引用溯源后，初稿事实错误率下降超过 70%，"
-                "人工精修时间稳定在 20 至 30 分钟之间，一周稳定产出 5 篇以上高质量图文成为常态。"
-            ),
-            "published_at": now,
-            "tags": tags,
-        },
-        {
-            "title": f"【{source.name}】新版本 Agent 工具链横向对比：本地部署成本与响应速度实测",
-            "url": f"{base_url}/articles/{today}-{slug}-2",
-            "summary": (
-                f"{source.name} 汇总了近期 3 款主流开源与商用 Agent 工具在多源信息聚类、"
-                "长文本拆解与结构化输出场景下的真实基准数据。"
-            ),
-            "content": (
-                f"在 {source.name} 公布的评测记录中，测试团队围绕信息采集、去重聚类和结构化生成"
-                "三项日常高频任务展开对比。结果显示，合理拆分规则打分与大模型归纳职责的混合方案，"
-                "在稳定性与可解释性上明显优于纯黑盒端到端提示词方案，且单日 API 成本降低近一半。"
-            ),
-            "published_at": now,
-            "tags": tags,
-        },
-    ]
 
 
 def serialize_source(
@@ -486,13 +444,11 @@ async def _fetch_feed_items(
     etag: str | None = None,
     last_modified: str | None = None,
 ) -> tuple[list[dict[str, Any]], str, str | None, dict[str, Any]]:
-    """Fetch RSS/Atom items honestly: ONLY `mock://` returns fallback items; real URLs fail cleanly.
+    """Fetch RSS/Atom items honestly: report fetch failures without synthesizing entries.
 
     Returns `(items, fetch_mode, error_message, http_meta)`.
     """
     url = (source.url or "").strip()
-    if url.startswith("mock://"):
-        return _build_fallback_mock_items(source), "fallback", None, {}
 
     if not url:
         return [], "failed", "该订阅源未配置有效的 RSS/Atom 地址，未执行抓取。", {}

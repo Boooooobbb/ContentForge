@@ -74,7 +74,6 @@ interface TopicsPageCache {
   activeTemplates: Template[];
   latestDraft: Article | null;
   strategyState: TopicStrategyState | null;
-  isMockMode: boolean;
 }
 
 type TopicsView = 'home' | 'recommended' | 'breaking';
@@ -124,7 +123,6 @@ export function TopicsPage() {
   const [deskFilter, setDeskFilter] = useState<TopicDeskFilter>('writable');
   const [sortLens, setSortLens] = useState<TopicRecommendationSort>('balanced');
   const [loading, setLoading] = useState(() => !cachedInit);
-  const [isMockMode, setIsMockMode] = useState(() => cachedInit?.isMockMode ?? false);
 
   // Hero quick-start input state
   const [heroText, setHeroText] = useState('');
@@ -167,18 +165,15 @@ export function TopicsPage() {
         fetchLatestDraft(),
         getTopicStrategy(),
       ]);
-      const mockMode = topicsRes.fromMock || templatesRes.fromMock || strategyRes.fromMock;
       setTopics(topicsRes.data);
       setActiveTemplates(templatesRes.data);
       setLatestDraft(draftRes.data);
       setStrategyState(strategyRes.data);
-      setIsMockMode(mockMode);
       setCached<TopicsPageCache>(TOPICS_PAGE_CACHE_KEY, {
         topics: topicsRes.data,
         activeTemplates: templatesRes.data,
         latestDraft: draftRes.data,
         strategyState: strategyRes.data,
-        isMockMode: mockMode,
       });
     } catch (err) {
       setFeedback({
@@ -283,7 +278,6 @@ export function TopicsPage() {
         mode: heroMode,
         recommendedTemplateId: heroTemplateId ? Number(heroTemplateId) : null,
       });
-      if (res.fromMock) setIsMockMode(true);
       invalidateCache('topics:');
       invalidateCache('sources:');
       invalidateCache('studio:');
@@ -322,7 +316,6 @@ export function TopicsPage() {
     setSyncingCluster(true);
     try {
       const res = await syncDueAndCluster();
-      if (res.fromMock) setIsMockMode(true);
       invalidateCache('topics:');
       invalidateCache('sources:');
       invalidateCache('studio:');
@@ -350,7 +343,6 @@ export function TopicsPage() {
     setBusyTopicId(topicId);
     try {
       const res = await updateTopic(topicId, patch);
-      if (res.fromMock) setIsMockMode(true);
       invalidateCache('topics:');
       invalidateCache('studio:');
       setTopics((prev) => prev.map((item) => (item.id === topicId ? res.data : item)));
@@ -397,7 +389,6 @@ export function TopicsPage() {
     setMerging(true);
     try {
       const res = await mergeTopics(payload);
-      if (res.fromMock) setIsMockMode(true);
       setMergeModalOpen(false);
       setSelectedForMerge([]);
       setMergeMode(false);
@@ -418,7 +409,6 @@ export function TopicsPage() {
     setManualSubmittingMode(goStudio ? 'studio' : 'stay');
     try {
       const res = await createManualTopic(payload);
-      if (res.fromMock) setIsMockMode(true);
       invalidateCache('topics:');
       invalidateCache('studio:');
       setManualModalOpen(false);
@@ -452,7 +442,6 @@ export function TopicsPage() {
     setStrategySavingMode(rerun ? 'save_and_rerun' : 'save');
     try {
       const saved = await updateTopicStrategy(patch);
-      if (saved.fromMock) setIsMockMode(true);
       setStrategyState(saved.data);
       const presetLabel = getPresetDisplayLabel(
         saved.data.strategy.preset,
@@ -463,7 +452,6 @@ export function TopicsPage() {
       invalidateCache('studio:');
       if (rerun) {
         const res = await syncDueAndCluster();
-        if (res.fromMock) setIsMockMode(true);
         await loadAll({ background: true });
         setDeskFilter('writable');
         setStrategyDrawerOpen(false);
@@ -498,7 +486,6 @@ export function TopicsPage() {
         mute_keywords: [...DEFAULT_TOPIC_SCREENING_STRATEGY.mute_keywords],
         weights: { ...DEFAULT_TOPIC_SCREENING_STRATEGY.weights },
       });
-      if (saved.fromMock) setIsMockMode(true);
       setStrategyState(saved.data);
       await loadAll();
       setFeedback({
@@ -537,12 +524,6 @@ export function TopicsPage() {
     </NoticeBanner>
   ) : null;
 
-  const mockHintNode =
-    isMockMode && !feedback ? (
-      <p className="text-center text-[12px] text-[#92918b]">
-        当前正在使用内置示例数据预览，连接本地服务后将自动同步真实订阅源与草稿。
-      </p>
-    ) : null;
 
   const draftHintNode = latestDraft ? (
     <Link
@@ -684,7 +665,6 @@ export function TopicsPage() {
           </div>
 
           {feedbackNode}
-          {mockHintNode}
 
           {draftHintNode ? <div className="flex justify-center">{draftHintNode}</div> : null}
         </section>
@@ -706,7 +686,6 @@ export function TopicsPage() {
           </div>
 
           {feedbackNode}
-          {mockHintNode}
 
           <div className="space-y-4">
             <div className="flex flex-col gap-3 border-b border-[#e5e3de] pb-2 sm:flex-row sm:items-end sm:justify-between">

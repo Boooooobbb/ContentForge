@@ -8,7 +8,7 @@ import type {
 
 export type SourceSortBy = 'id' | 'weight' | 'last_fetched_at';
 
-export type SingleFetchStatus = 'live' | 'not_modified' | 'fallback' | 'failed';
+export type SingleFetchStatus = 'live' | 'not_modified' | 'failed';
 
 export type FetchMode = SingleFetchStatus | 'mixed';
 

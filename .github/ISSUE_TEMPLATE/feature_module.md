@@ -39,4 +39,4 @@ assignees: ""
 
 - [ ] 标准 1：
 - [ ] 标准 2：
-- [ ] 在 `LLM_MODE=mock` 下可端到端演示并通过 `pytest` / `tsc --noEmit`
+- [ ] 在真实服务配置下可端到端演示并通过 `pytest` / `tsc --noEmit`

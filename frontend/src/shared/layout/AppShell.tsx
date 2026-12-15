@@ -158,13 +158,13 @@ export function AppShell({ children }: AppShellProps) {
   useEffect(() => {
     let active = true;
     void fetchWeeklyTarget()
-      .then(({ data, fromMock }) => {
+      .then(({ data }) => {
         if (!active) return;
         const target =
           data.weekly_target > 0
             ? clampWeeklyTarget(data.weekly_target)
             : readCachedWeeklyTarget();
-        if (!fromMock && data.weekly_target > 0) {
+        if (data.weekly_target > 0) {
           writeCachedWeeklyTarget(target);
         }
         setWeeklyGoal({
@@ -222,10 +222,10 @@ export function AppShell({ children }: AppShellProps) {
     setTargetError(null);
     try {
       const res = await updateWeeklyTarget(parsed);
-      setWeeklyGoal((prev) => ({
-        published: res.fromMock ? prev.published : res.data.published_count,
+      setWeeklyGoal({
+        published: res.data.published_count,
         target: res.data.weekly_target,
-      }));
+      });
       setEditingTarget(false);
     } catch (err) {
       setTargetError(err instanceof Error ? err.message : '保存目标失败');
@@ -262,24 +262,20 @@ export function AppShell({ children }: AppShellProps) {
   const statusLabel = health.checking
     ? '检测服务中…'
     : !health.online
-      ? '演示模式'
-      : health.llmMode === 'mock'
-        ? '服务就绪 · Mock 模式'
-        : health.llmConfigured === false
-          ? '未配置模型 Key'
-          : `服务就绪 · ${health.llmModel || health.llmMode || '在线'}`;
+      ? '后端未连接'
+      : health.llmConfigured === false
+        ? '模型配置不完整'
+        : `服务就绪 · ${health.llmModel || health.llmMode || '在线'}`;
 
   const statusTooltip = health.checking
     ? '正在检测后端服务与模型状态'
     : !health.online
-      ? '未连接后端服务，当前以本地演示数据预览'
-      : health.llmMode === 'mock'
-        ? '后端运行中 · 当前模型：Mock 模式（未接入真实大模型）'
-        : health.llmConfigured === false
-          ? '已开启真实模型模式，但尚未检测到 LLM_API_KEY'
-          : `后端运行中 · 当前模型：${health.llmModel || health.llmMode}${
-              health.database ? ` · ${health.database}` : ''
-            }`;
+      ? '无法连接后端，请检查网络和服务状态'
+      : health.llmConfigured === false
+        ? '请检查 LLM_MODE 和 LLM_API_KEY'
+        : `后端运行中 · 当前模型：${health.llmModel || health.llmMode}${
+            health.database ? ` · ${health.database}` : ''
+          }`;
 
   const renderNavLink = (item: NavItem) => {
     const Icon = item.icon;

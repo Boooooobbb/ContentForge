@@ -7,13 +7,13 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException
+from sample_data import seed_database
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.database import Base
 from app.core.models import Article, Template, TopicBriefing, today_str, utcnow
 from app.core.responses import ArticleStatus, SelfRating
-from app.core.seed import seed_database
 from app.modules.topics import router as topics_router
 from app.modules.topics import service
 

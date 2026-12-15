@@ -30,8 +30,7 @@
   - `app.core.seed`：`seed_database`
 - **前端共享层（`frontend/src/shared/`）**：
   - `@/shared/types`：全量前后端对齐接口类型与 `*_LABELS` 中文字典
-  - `@/shared/api`：`apiRequest`、`apiRequestWithFallback`、`checkBackendHealth`
-  - `@/shared/mockData`：`MOCK_SOURCES`、`MOCK_MATERIALS`、`MOCK_TOPICS`、`MOCK_TEMPLATES`、`MOCK_ARTICLES`
+  - `@/shared/api`：`apiRequest`、`requestData`、`checkBackendHealth`
   - `@/shared/components/ui`：`PageHeader`、`Card`、`Badge`、`Button`、`Modal`、`EmptyState`、`NoticeBanner`、`ScoreBar`
   - `@/shared/layout/AppShell`：全局侧边栏与布局容器
 
@@ -52,7 +51,7 @@
   - `frontend/src/modules/sources/api.ts`（及本模块私有子组件）
 - **共享只读依赖**：
   - 后端：`get_db`、`ok`、`Source`、`Material`、`TopicBriefing`、`TopicMaterialLink`、`SourceType`、`TopicStatus`、`settings`
-  - 前端：`Source`、`SourcePayload`、`SourceType`、`Material`、`ManualMaterialPayload`、`FetchResult`、`apiRequest`、`apiRequestWithFallback`、`MOCK_SOURCES`、`MOCK_MATERIALS`、共享 UI 组件
+  - 前端：`Source`、`SourcePayload`、`SourceType`、`Material`、`ManualMaterialPayload`、`FetchResult`、`apiRequest`、`requestData`、共享 UI 组件
 - **跨模块输入 / 输出契约**：
   - **数据表写入**：主导写 `sources`、`materials`；在「手动录入并直接去写稿」场景下协同插入 `topic_briefings (is_manual=True, status="selected")` 与 `topic_material_links`。
   - **向下游输出**：
@@ -60,7 +59,7 @@
     - 前端 Deep Link 流出：「入库并直接去写稿」成功后跳转 `/studio?topicId=<created_topic_id>`。
 - **MVP 验收清单**：
   - [ ] 完整支持订阅源新增、编辑、删除、启停开关（覆盖名称、类型 RSS/手动、URL、抓取频率、标签、所属 IP/主题、权重、启停状态、最近抓取时间）。
-  - [ ] 支持单源「立即抓取」与「全部立即抓取」，基于 `httpx` + `xml.etree.ElementTree` 解析 RSS/Atom，离线或 Mock 模式可优雅降级返回演示素材。
+  - [ ] 支持单源「立即抓取」与「全部立即抓取」，基于 `httpx` + `xml.etree.ElementTree` 解析 RSS/Atom，抓取失败时显示错误。
   - [ ] 落地双重去重：URL SHA-256（`url_hash`）精确去重 + 标题相似度（`SequenceMatcher >= 0.85`）去重，返回本次抓取/入库/去重统计。
   - [ ] 原始素材池 Tab 支持关键词搜索与按信息源筛选。
   - [ ] 「手动录入素材」弹窗同时提供「仅入素材库」和「入库并直接去写稿（跳转 `/studio?topicId=...`）」两种路径。
@@ -80,7 +79,7 @@
   - `frontend/src/modules/topics/api.ts`（及本模块私有子组件）
 - **共享只读依赖**：
   - 后端：`get_db`、`ok`、`get_llm_client`、`settings`、`Material`、`Source`、`TopicBriefing`、`TopicMaterialLink`、`Template`、`TopicStatus`
-  - 前端：`TopicBriefing`、`TopicStatus`、`ManualTopicPayload`、`TOPIC_STATUS_LABELS`、`apiRequest`、`apiRequestWithFallback`、`MOCK_TOPICS`、共享 UI 组件（含 `ScoreBar`）
+  - 前端：`TopicBriefing`、`TopicStatus`、`ManualTopicPayload`、`TOPIC_STATUS_LABELS`、`apiRequest`、`requestData`、共享 UI 组件（含 `ScoreBar`）
 - **跨模块输入 / 输出契约**：
   - **上游输入**：读取模块 1 产出的近 24–48 小时 `materials` 与 `sources.weight`，读取模块 3 启用中的 `templates` 以回填 `recommended_template_id` / `recommended_template_name`。
   - **数据表写入**：主导写 `topic_briefings`、`topic_material_links`；「手动新建选题」插队旁路同步写入 1 条 `is_manual=True` 的 `materials`。
@@ -109,7 +108,7 @@
   - `frontend/src/modules/templates/api.ts`（及本模块私有子组件）
 - **共享只读依赖**：
   - 后端：`get_db`、`ok`、`get_llm_client`、`Template`、`TopicBriefing`、`TopicMaterialLink`、`Material`、`TemplateCategory`、`TemplateStatus`
-  - 前端：`Template`、`TemplatePayload`、`TemplateCategory`、`TemplateStatus`、`TemplateExtractRequest`、`TemplateExtractResult`、`TrialPreviewResult`、`OpeningHook`、`ArgumentSlot`、`Article`、`TEMPLATE_CATEGORY_LABELS`、`TEMPLATE_STATUS_LABELS`、`apiRequest`、`apiRequestWithFallback`、`MOCK_TEMPLATES`、`MOCK_TOPICS`、`MOCK_ARTICLES`、共享 UI 组件
+  - 前端：`Template`、`TemplatePayload`、`TemplateCategory`、`TemplateStatus`、`TemplateExtractRequest`、`TemplateExtractResult`、`TrialPreviewResult`、`OpeningHook`、`ArgumentSlot`、`Article`、`TEMPLATE_CATEGORY_LABELS`、`TEMPLATE_STATUS_LABELS`、`apiRequest`、`requestData`、共享 UI 组件
 - **跨模块输入 / 输出契约**：
   - **上游流入（Deep Links）**：
     - 接收 `/templates?extractFromArticleId=<id>`（来自模块 5）：拉取 `GET /api/v1/articles/<id>` 自动预填样本 #1 并打开「从爆款图文提炼」引导流。
@@ -138,7 +137,7 @@
   - `frontend/src/modules/studio/api.ts`（及本模块私有子组件）
 - **共享只读依赖**：
   - 后端：`get_db`、`ok`、`get_llm_client`、`TopicBriefing`、`TopicMaterialLink`、`Material`、`Template`、`Article`、`TemplateStatus`、`TopicStatus`、`ArticleStatus`
-  - 前端：`StudioContext`、`Article`、`ArticleStatus`、`CitationItem`、`TopicBriefing`、`Material`、`Template`、`TEMPLATE_CATEGORY_LABELS`、`ARTICLE_STATUS_LABELS`、`apiRequest`、`apiRequestWithFallback`、`MOCK_TOPICS`、`MOCK_MATERIALS`、`MOCK_TEMPLATES`、`MOCK_ARTICLES`、共享 UI 组件
+  - 前端：`StudioContext`、`Article`、`ArticleStatus`、`CitationItem`、`TopicBriefing`、`Material`、`Template`、`TEMPLATE_CATEGORY_LABELS`、`ARTICLE_STATUS_LABELS`、`apiRequest`、`requestData`、共享 UI 组件
 - **跨模块输入 / 输出契约**：
   - **上游流入（Deep Links）**：
     - 接收 `/studio?topicId=<id>`（来自模块 1、2）：自动载入该话题、关联原始素材及推荐的启用模板。
@@ -167,7 +166,7 @@
   - `frontend/src/modules/articles/api.ts`（及本模块私有子组件）
 - **共享只读依赖**：
   - 后端：`get_db`、`ok`、`Article`、`TopicBriefing`、`Template`、`ArticleStatus`、`SelfRating`
-  - 前端：`Article`、`ArticleStatus`、`ArticleListResult`、`SelfRating`、`WeeklyReviewGroup`、`TEMPLATE_CATEGORY_LABELS`、`TEMPLATE_STATUS_LABELS`、`ARTICLE_STATUS_LABELS`、`SELF_RATING_LABELS`、`apiRequest`、`apiRequestWithFallback`、`MOCK_ARTICLES`、`MOCK_TEMPLATES`、共享 UI 组件
+  - 前端：`Article`、`ArticleStatus`、`ArticleListResult`、`SelfRating`、`WeeklyReviewGroup`、`TEMPLATE_CATEGORY_LABELS`、`TEMPLATE_STATUS_LABELS`、`ARTICLE_STATUS_LABELS`、`SELF_RATING_LABELS`、`apiRequest`、`requestData`、共享 UI 组件
 - **跨模块输入 / 输出契约**：
   - **上游输入**：读取模块 4 产出的 `articles` 并关联 `topic_briefings`、`templates` 展示完整上下文。
   - **数据表写入**：仅更新 `articles` 的发布与复盘字段（`status`、`publish_url`、`self_rating`、`review_note`）。

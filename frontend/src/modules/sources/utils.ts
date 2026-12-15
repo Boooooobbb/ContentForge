@@ -152,8 +152,6 @@ export function formatFetchModeLabel(
         return { label: '混合结果（实时 + 304/缓存）', variant: 'slate' };
       }
       return { label: '部分成功（含失败源）', variant: 'rose' };
-    case 'fallback':
-      return { label: 'Mock 演示源', variant: 'slate' };
     default:
       return { label: '实时 RSS 抓取', variant: 'teal' };
   }

@@ -8,11 +8,11 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sample_data import seed_database
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.database import Base, get_db
-from app.core.seed import seed_database
 from app.main import app
 
 
@@ -63,3 +63,32 @@ def client(tmp_path: Path) -> Generator[TestClient, None, None]:
         app.dependency_overrides.clear()
         Base.metadata.drop_all(bind=test_engine)
         test_engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def isolated_services(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fake_llm import MockLLMClient
+
+    from app.modules.sources import service as sources
+    from app.modules.studio import service as studio
+    from app.modules.templates import service as templates
+    from app.modules.topics import service as topics
+
+    for module in (studio, templates, topics):
+        monkeypatch.setattr(module, "get_llm_client", MockLLMClient)
+    monkeypatch.setattr(studio, "_BUILTIN_DRAFT_METHODS", (*studio._BUILTIN_DRAFT_METHODS, MockLLMClient.generate_draft))
+    monkeypatch.setattr(studio, "_BUILTIN_VARIANT_METHODS", (*studio._BUILTIN_VARIANT_METHODS, MockLLMClient.generate_draft_variants))
+
+    fetch = sources._fetch_feed_items
+
+    async def fetch_feed(source, **kwargs):
+        if source.url and source.url.startswith("https://fixture.example.org/"):
+            items = [
+                {"title": title, "url": f"{source.url}/{i}", "summary": title, "content": title,
+                 "published_at": sources._utcnow()}
+                for i, title in enumerate(["新模型技术评测", "智能办公工作流实践"])
+            ]
+            return items, "live", None, {}
+        return await fetch(source, **kwargs)
+
+    monkeypatch.setattr(sources, "_fetch_feed_items", fetch_feed)

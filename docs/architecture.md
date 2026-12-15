@@ -56,7 +56,7 @@ flowchart LR
         F3["modules/templates"]
         F4["modules/studio"]
         F5["modules/articles"]
-        FShared["shared/ (types, api, mockData, ui)"]
+        FShared["shared/ (types, api, ui)"]
         AppShell --> F1 & F2 & F3 & F4 & F5
         F1 & F2 & F3 & F4 & F5 --> FShared
     end
@@ -75,7 +75,7 @@ flowchart LR
 
     subgraph Infra["Persistence & AI Providers"]
         DB[("SQLite<br/>backend/data/contentforge.db")]
-        LLM["Unified LLMClient<br/>(MockLLMClient / OpenAI-compatible)"]
+        LLM["Unified LLMClient<br/>(OpenAI-compatible)"]
     end
 
     FShared -->|"/api/v1/* (Vite Proxy)"| Main
@@ -343,7 +343,7 @@ erDiagram
 | `PUT` | `/api/v1/sources/{source_id}` | `SourcePayload` | 编辑订阅源字段 | `Source` |
 | `DELETE` | `/api/v1/sources/{source_id}` | 无 | 删除订阅源（已入库素材 `source_id` 置空，保留溯源信息） | `{ deleted: true, id }` |
 | `PATCH` | `/api/v1/sources/{source_id}/toggle` | 无 | 切换 `is_active` 启停状态 | `Source` |
-| `POST` | `/api/v1/sources/{source_id}/fetch` | 无 | 使用 `httpx` + Python 标准库 `xml.etree.ElementTree` 解析 RSS/Atom（不引入 `feedparser` 以兼容 Python 3.13/3.14）；离线或 Mock 不可达时优雅降级返回模拟素材；执行 **URL SHA-256 精确去重** + **标题相似度去重（`difflib.SequenceMatcher >= 0.85`）**；更新 `last_fetched_at` | `{ source_id, fetched_count, inserted_count, deduplicated_count, materials }` |
+| `POST` | `/api/v1/sources/{source_id}/fetch` | 无 | 使用 `httpx` + Python 标准库 `xml.etree.ElementTree` 解析 RSS/Atom（不引入 `feedparser` 以兼容 Python 3.13/3.14）；抓取失败时返回错误；执行 **URL SHA-256 精确去重** + **标题相似度去重（`difflib.SequenceMatcher >= 0.85`）**；更新 `last_fetched_at` | `{ source_id, fetched_count, inserted_count, deduplicated_count, materials }` |
 | `POST` | `/api/v1/sources/fetch-all` | 无 | 对所有 `is_active=True` 且 `source_type="rss"` 的源执行抓取汇总 | `{ fetched_count, inserted_count, deduplicated_count, ... }` |
 | `GET` | `/api/v1/sources/materials` | Query: `source_id?`, `q?` | 按 `fetched_at desc` 检索已去重原始素材池 | `Material[]` |
 | `POST` | `/api/v1/sources/materials/manual` | `{ title, url?, content, summary?, tags?, source_name?, create_topic_directly }` | 手动录入非 RSS 素材并入库去重；若 `create_topic_directly=true`，同步创建 `is_manual=True, status="selected"` 的 `TopicBriefing` 及关联记录 | `{ material, created_topic_id }` |
@@ -426,17 +426,16 @@ erDiagram
 
 ### 双实现与优雅降级策略
 
-- **`MockLLMClient`**（默认，`LLM_MODE=mock`）：确定性、零延迟、结构化的高质量中文生成器。所有引用编号 `[1]`、`[2]` 均真实绑定传入的 `materials` 列表，确保前后端联调、单测与产品演示 100% 稳定。
-- **`OpenAICompatibleLLMClient`**（`LLM_MODE=openai`）：基于 `httpx.AsyncClient` 调用 `{LLM_BASE_URL}/chat/completions`（支持 JSON Mode，兼容 OpenAI / DeepSeek / 通义千问 / 豆包 / 硅基流动等任意 OpenAI-compatible 网关）。若 `LLM_API_KEY` 未配置、网络超时或响应解析异常，自动记录 Warning 日志并**优雅降级至 `MockLLMClient`**，保证工作台不崩溃。
+- **`OpenAICompatibleLLMClient`**（`LLM_MODE=openai`）：基于 `httpx.AsyncClient` 调用 `{LLM_BASE_URL}/chat/completions`（支持 JSON Mode，兼容 OpenAI / DeepSeek / 通义千问 / 豆包 / 硅基流动等任意 OpenAI-compatible 网关）。若 `LLM_API_KEY` 未配置、网络超时或响应解析异常，返回错误并提示用户检查配置或重试。
 - **工厂函数 `get_llm_client()`**：根据 `settings.LLM_MODE` 返回对应实例，供模块 `service.py` 直接调用。
 
 ---
 
-## 8. 前端架构与离线演示容错
+## 8. 前端架构与错误处理
 
 - **共享底座（`frontend/src/shared/`）**：
   - `types.ts`：与后端 Pydantic/ORM 字段 1-to-1 对齐的严格 TypeScript 类型及中文标签字典。
-  - `api.ts`：封装 `apiRequest<T>`（校验 `code === 0`）与 `apiRequestWithFallback<T>`（后端未启动时自动回退至 `mockData.ts`，并在左侧栏底部显示「离线演示模式」状态徽章），以及 `checkBackendHealth()`。
+  - `api.ts`：封装 `apiRequest<T>`（校验 `code === 0`）与 `requestData<T>`（直接传递请求错误），以及 `checkBackendHealth()`。
   - `components/ui.tsx`：统一中文 Editorial SaaS 风格的原子组件（`PageHeader`、`Card`、`Badge`、`Button`、`Modal`、`EmptyState`、`NoticeBanner`、`ScoreBar`）。
   - `layout/AppShell.tsx`：240px 左侧固定流程导航栏（按 01 → 05 呈现完整图文生产线），右侧主画布承载模块页面。
 - **本地开发代理**：`frontend/vite.config.ts` 将 `/api` 代理至 `http://localhost:8000`，避免本地跨域问题。

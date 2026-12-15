@@ -2,18 +2,6 @@ import type { ApiResponse } from '@/shared/types';
 
 export const API_BASE = '/api/v1';
 
-class ApiClientError extends Error {
-  readonly status?: number;
-  readonly isBusinessError: boolean;
-
-  constructor(message: string, status?: number, isBusinessError = false) {
-    super(message);
-    this.name = 'ApiClientError';
-    this.status = status;
-    this.isBusinessError = isBusinessError;
-  }
-}
-
 function resolveUrl(path: string): string {
   if (path.startsWith('http://') || path.startsWith('https://')) {
     return path;
@@ -64,7 +52,7 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
     });
   } catch (err) {
     const detail = err instanceof Error ? err.message : '网络连接失败';
-    throw new ApiClientError(`无法连接后端服务（${detail}）`, undefined, false);
+    throw new Error(`无法连接后端服务（${detail}）`);
   }
 
   const contentType = response.headers.get('content-type') ?? '';
@@ -81,27 +69,20 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
 
   if (!response.ok) {
     const structuredMessage = isJson ? extractErrorMessage(parsed, '') : '';
-    const isClientError = response.status >= 400 && response.status < 500;
-    // Surface structured JSON errors from FastAPI (including 502/503/504 live LLM failures)
-    // instead of silently falling back to demo mock data.
-    const isStructuredBackendError =
-      isJson && (Boolean(structuredMessage) || isClientError);
     const message =
       structuredMessage || `请求失败（HTTP ${response.status}）`;
-    throw new ApiClientError(message, response.status, isStructuredBackendError);
+    throw new Error(message);
   }
 
   if (!isJson || typeof parsed !== 'object' || parsed === null) {
-    throw new ApiClientError('后端返回格式异常，非有效 JSON 响应', response.status, false);
+    throw new Error('后端返回格式异常，非有效 JSON 响应');
   }
 
   const envelope = parsed as Partial<ApiResponse<T>>;
   if (typeof envelope.code === 'number') {
     if (envelope.code !== 0) {
-      throw new ApiClientError(
-        envelope.message || `业务请求失败（code=${envelope.code}）`,
-        response.status,
-        true
+      throw new Error(
+        envelope.message || `业务请求失败（code=${envelope.code}）`
       );
     }
     return envelope.data as T;
@@ -110,20 +91,8 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
   return parsed as T;
 }
 
-export async function apiRequestWithFallback<T>(
-  path: string,
-  fallback: () => T,
-  options?: RequestInit
-): Promise<{ data: T; fromMock: boolean }> {
-  try {
-    const data = await apiRequest<T>(path, options);
-    return { data, fromMock: false };
-  } catch (err) {
-    if (err instanceof ApiClientError && err.isBusinessError) {
-      throw err;
-    }
-    return { data: fallback(), fromMock: true };
-  }
+export async function requestData<T>(path: string, options?: RequestInit): Promise<{ data: T }> {
+  return { data: await apiRequest<T>(path, options) };
 }
 
 interface HealthPayload {

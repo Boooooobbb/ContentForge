@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 import pytest
+from sample_data import seed_database
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -16,7 +17,6 @@ from app.core.seed import (
     AIHOT_MIGRATION_KV_KEY,
     AIHOT_SOURCE_URL,
     ensure_builtin_sources,
-    seed_database,
 )
 from app.modules.sources import web_extractor
 
@@ -118,3 +118,20 @@ def test_aihot_compressed_rss_is_requested_and_parsed(
     assert result["feed_title"] == "AIHOT · 数字生命卡兹克 AI 精选"
     assert result["item_count"] == 1
     assert result["sample_items"][0]["title"] == "今日 AI 精选：模型、产品与论文"
+
+
+def test_new_workspace_has_no_sample_content(monkeypatch: pytest.MonkeyPatch, empty_db: Session) -> None:
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core import database
+    from app.core.models import Article, Material, Template, TopicBriefing
+
+    engine = empty_db.get_bind()
+    monkeypatch.setattr(database, "engine", engine)
+    monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr(database, "_initialized", False)
+    database.ensure_initialized()
+    assert empty_db.query(Source).one().url == AIHOT_SOURCE_URL
+    assert empty_db.query(Template).count() == 4
+    for model in (Article, Material, TopicBriefing):
+        assert empty_db.query(model).count() == 0

@@ -100,7 +100,6 @@ def test_deepseek_chat_and_reasoner_payload_and_response_format_retry(
         api_key="sk-test",
         base_url="https://api.deepseek.com/v1",
         model="deepseek-chat",
-        fallback_to_mock=False,
     )
     clusters = _run_coro(
         chat_client.cluster_materials(
@@ -137,7 +136,6 @@ def test_deepseek_chat_and_reasoner_payload_and_response_format_retry(
         api_key="sk-test",
         base_url="https://api.deepseek.com/v1",
         model="deepseek-reasoner",
-        fallback_to_mock=False,
     )
     r1_clusters = _run_coro(
         r1_client.cluster_materials(
@@ -159,7 +157,6 @@ def test_real_llm_surfaces_explicit_errors_without_silent_mock_fallback(
         api_key="",
         base_url="https://api.deepseek.com/v1",
         model="deepseek-chat",
-        fallback_to_mock=False,
     )
     with pytest.raises(HTTPException) as exc_503:
         _run_coro(
@@ -188,8 +185,7 @@ def test_real_llm_surfaces_explicit_errors_without_silent_mock_fallback(
             api_key="sk-secret-do-not-leak",
             base_url="https://api.deepseek.com/v1",
             model="deepseek-chat",
-            fallback_to_mock=False,
-        )
+            )
         with pytest.raises(HTTPException) as exc_info:
             _run_coro(
                 client.extract_template("deep_dive", ["样文正文内容"])
@@ -217,7 +213,6 @@ def test_real_llm_surfaces_explicit_errors_without_silent_mock_fallback(
         base_url="https://api.deepseek.com/v1",
         model="deepseek-chat",
         timeout=90.0,
-        fallback_to_mock=False,
     )
     with pytest.raises(HTTPException) as exc_504:
         _run_coro(
@@ -250,38 +245,15 @@ def test_real_llm_surfaces_explicit_errors_without_silent_mock_fallback(
     assert exc_json.value.status_code == 502
     assert "JSON" in exc_json.value.detail
 
-    # Explicit fallback_to_mock=True falls back gracefully when enabled
-    fallback_client = llm.OpenAICompatibleLLMClient(
-        api_key="sk-test",
-        base_url="https://api.deepseek.com/v1",
-        model="deepseek-chat",
-        fallback_to_mock=True,
-    )
-    preview = _run_coro(
-        fallback_client.trial_preview(
-            {
-                "name": "测试模板",
-                "category": "quick_comment",
-                "title_formulas": ["测试：{topic}"],
-                "opening_hook": {"hook_type": "结论", "writing_instruction": "直入"},
-                "argument_slots": [{"slot_name": "一"}],
-                "forbidden_words": [],
-            },
-            {"title": "测试选题"},
-            [{"id": 1, "title": "素材", "summary": "摘要", "source_name": "RSS"}],
-        )
-    )
-    assert preview["preview_title"]
-
 
 def test_get_llm_client_and_health_check(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "LLM_MODE", "mock")
     monkeypatch.setattr(settings, "LLM_API_KEY", "")
-    assert isinstance(llm.get_llm_client(), llm.MockLLMClient)
-    mock_health = health_check()["data"]
-    assert mock_health["llm_mode"] == "mock"
-    assert mock_health["llm_model"] == "mock"
-    assert mock_health["llm_configured"] is True
+
+    with pytest.raises(HTTPException) as error:
+        llm.get_llm_client()
+    assert error.value.status_code == 503
+    assert health_check()["data"]["llm_configured"] is False
 
     monkeypatch.setattr(settings, "LLM_MODE", "deepseek")
     monkeypatch.setattr(settings, "LLM_BASE_URL", "https://api.openai.com/v1")
@@ -290,7 +262,6 @@ def test_get_llm_client_and_health_check(monkeypatch: pytest.MonkeyPatch) -> Non
     client = llm.get_llm_client()
     assert isinstance(client, llm.OpenAICompatibleLLMClient)
     assert client.base_url == "https://api.deepseek.com/v1"
-    assert client.fallback_to_mock is False
 
     live_health = health_check()["data"]
     assert live_health["llm_mode"] == "deepseek"
