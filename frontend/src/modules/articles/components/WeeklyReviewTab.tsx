@@ -4,6 +4,7 @@ import {
   Layers,
   Pencil,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import {
   Badge,
@@ -16,6 +17,7 @@ import {
   SELF_RATING_LABELS,
   TEMPLATE_CATEGORY_LABELS,
   TEMPLATE_STATUS_LABELS,
+  type Article,
   type SelfRating,
   type WeeklyReviewGroup,
 } from '@/shared/types';
@@ -26,6 +28,7 @@ interface WeeklyReviewTabProps {
   onFocusTemplateToDisable: (templateId: number) => void;
   onSendArticleToExtract: (articleId: number) => void;
   onEditArticle: (articleId: number) => void;
+  onDeleteArticle: (article: Article) => void;
 }
 
 function renderRatingPill(rating: SelfRating | null) {
@@ -60,6 +63,7 @@ export function WeeklyReviewTab({
   onFocusTemplateToDisable,
   onSendArticleToExtract,
   onEditArticle,
+  onDeleteArticle,
 }: WeeklyReviewTabProps) {
   if (loading) {
     return (
@@ -210,6 +214,10 @@ export function WeeklyReviewTab({
                             onClick={() => onSendArticleToExtract(article.id)}
                           >
                             送回提炼爆款结构
+                          </Button>
+                          <Button variant="ghost" size="xs" className="text-red-700 hover:bg-red-50"
+                            icon={<Trash2 size={14} />} onClick={() => onDeleteArticle(article)}>
+                            删除
                           </Button>
                         </div>
                       </div>

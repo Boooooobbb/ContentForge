@@ -88,6 +88,15 @@ def get_article(
     return ok(service.get_article(db, article_id))
 
 
+@router.delete("/{article_id}")
+def delete_article(
+    article_id: int,
+    db: DbSession,
+    expected_updated_at: Annotated[str, Query(min_length=1)],
+) -> dict[str, Any]:
+    return ok(service.delete_article(db, article_id, expected_updated_at))
+
+
 @router.patch("/{article_id}/publish")
 def publish_article(
     article_id: int,

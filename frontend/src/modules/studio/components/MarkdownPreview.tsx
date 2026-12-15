@@ -1,14 +1,16 @@
-import { Replace, Trash2 } from 'lucide-react';
-import { useMemo, type ReactNode } from 'react';
+import { GripVertical, Plus, Replace, Trash2 } from 'lucide-react';
+import { Fragment, useMemo, type ReactNode } from 'react';
 import { ZoomImage } from '@/shared/components/ZoomImage';
 import type { ArticleAnnotation, CitationItem } from '@/shared/types';
 import { resolveStudioAnnotationRange } from '../api';
-
-export type PreviewImage = SourceLine & { url: string };
+import type { PreviewImage } from './previewImages';
+import { useImageMove } from './useImageMove';
 
 interface MarkdownPreviewProps {
   imageActions?: {
     disabled: boolean;
+    insert: (offset: number) => void;
+    move: (image: PreviewImage, offset: number) => void;
     replace: (image: PreviewImage) => void;
     remove: (image: PreviewImage) => void;
   };
@@ -216,14 +218,16 @@ function isSafeMarkdownImageUrl(url: string): boolean {
   return /^(https?:\/\/[^\s<>"]+|data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+)$/i.test(url);
 }
 
-function parseBlocks(markdown: string): BlockItem[] {
+type PositionedBlock = BlockItem & { start: number };
+
+function parseBlocks(markdown: string): PositionedBlock[] {
   let offset = 0;
   const lines = markdown.split(/\r\n?|\n/).map((rawLine) => {
-    const line = { text: rawLine.trim(), offset: offset + rawLine.length - rawLine.trimStart().length };
+    const line = { start: offset, text: rawLine.trim(), offset: offset + rawLine.length - rawLine.trimStart().length };
     offset += rawLine.length + (markdown.startsWith('\r\n', offset + rawLine.length) ? 2 : 1);
     return line;
   });
-  const blocks: BlockItem[] = [];
+  const blocks: PositionedBlock[] = [];
   const withoutPrefix = (line: SourceLine, length: number): SourceLine => ({
     text: line.text.slice(length),
     offset: line.offset + length,
@@ -246,10 +250,10 @@ function parseBlocks(markdown: string): BlockItem[] {
     const group = groupedBlocks.find(({ prefix }) => prefix.test(line.text));
 
     if (dividerPattern.test(line.text)) {
-      blocks.push({ type: 'hr' });
+      blocks.push({ start: line.start, type: 'hr' });
     } else if (heading) {
       const type = heading[1].length === 3 ? 'h3' : heading[1].length === 2 ? 'h2' : 'h1';
-      blocks.push({ type, lines: [withoutPrefix(line, heading[0].length)] });
+      blocks.push({ start: line.start, type, lines: [withoutPrefix(line, heading[0].length)] });
     } else if (image) {
       if (isSafeMarkdownImageUrl(image[2])) blocks.push({ ...line, type: 'image', alt: image[1].trim(), url: image[2] });
     } else if (group) {
@@ -263,7 +267,7 @@ function parseBlocks(markdown: string): BlockItem[] {
         itemIndex += 1;
       }
       index = itemIndex;
-      blocks.push({ type: group.type, lines: items });
+      blocks.push({ start: line.start, type: group.type, lines: items });
     } else {
       const paragraph = [line];
       while (index < lines.length && lines[index].text &&
@@ -271,7 +275,7 @@ function parseBlocks(markdown: string): BlockItem[] {
         !imagePattern.test(lines[index].text)) {
         paragraph.push(lines[index++]);
       }
-      blocks.push({ type: 'p', lines: paragraph });
+      blocks.push({ start: line.start, type: 'p', lines: paragraph });
     }
   }
 
@@ -296,7 +300,8 @@ export function MarkdownPreview({
     return range ? [{ annotation, ...range }] : [];
   }).sort((a, b) => a.start - b.start || b.end - a.end), [annotations, markdown]);
 
-  if (blocks.length === 0) {
+  const move = useImageMove(markdown, imageActions?.disabled ? undefined : imageActions?.move);
+  if (blocks.length === 0 && !imageActions) {
     return (
       <div className={seamless
         ? 'px-2 py-12 text-center text-[14px] text-[#92918b]'
@@ -307,60 +312,107 @@ export function MarkdownPreview({
   }
 
   const inlineOptions = { citations, activeRefIndex, onCitationClick, activeAnnotationId, onAnnotationClick, ranges };
+  const renderBlock = (block: PositionedBlock, index: number) => {
+    switch (block.type) {
+      case 'h1':
+        return <h1 key={index} className="text-[20px] font-medium leading-[1.35]">{renderInlineNodes(block.lines, inlineOptions)}</h1>;
+      case 'h2':
+        return <h2 key={index} className="mt-2 border-l-2 border-[#27251e] pl-3 text-[17px] font-medium leading-[1.4]">{renderInlineNodes(block.lines, inlineOptions)}</h2>;
+      case 'h3':
+        return <h3 key={index} className="mt-1 text-[15px] font-medium leading-[1.45]">{renderInlineNodes(block.lines, inlineOptions)}</h3>;
+      case 'hr':
+        return <hr key={index} className="my-4 border-[#e5e3de]" />;
+      case 'image':
+        return (
+          <figure key={index} className={'space-y-2 ' + (move.moving?.offset === block.offset ? 'opacity-50' : '')}>
+            <div className="select-none overflow-hidden rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-1.5"
+              onDragStart={event => event.preventDefault()}
+              onPointerDown={event => {
+                if (event.pointerType === 'mouse' && !(event.target as Element).closest('dialog')) {
+                  move.start(event, block);
+                }
+              }}>
+              <ZoomImage key={block.url} src={block.url} alt={block.alt || '文章配图'} className="mx-auto max-h-[420px] w-full rounded-[8px] object-contain" />
+            </div>
+            {imageActions && (
+              <div className="flex select-none flex-wrap justify-center gap-1 text-xs font-medium">
+                <button type="button" disabled={imageActions.disabled}
+                  aria-pressed={move.moving?.offset === block.offset}
+                  title="拖到段落之间，或点击后选择位置"
+                  onPointerDown={event => move.start(event, block)} onClick={() => move.toggle(block)}
+                  className="inline-flex touch-none cursor-grab items-center gap-1 rounded-lg px-2 py-2 text-stone-600 hover:bg-stone-100 active:cursor-grabbing">
+                  <GripVertical size={15} aria-hidden />{move.moving?.offset === block.offset ? '取消移动' : '移动图片'}
+                </button>
+                <button type="button" disabled={imageActions.disabled} onClick={() => imageActions.replace(block)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-2 text-teal-800 hover:bg-teal-50 disabled:opacity-50">
+                  <Replace size={14} aria-hidden />替换图片
+                </button>
+                <button type="button" disabled={imageActions.disabled} onClick={() => imageActions.remove(block)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-stone-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-50">
+                  <Trash2 size={14} aria-hidden />删除图片
+                </button>
+              </div>
+            )}
+            {block.alt && <figcaption className="text-center text-[12px] text-[#92918b]">{block.alt}</figcaption>}
+          </figure>
+        );
+      case 'blockquote':
+        return (
+          <blockquote key={index} className="rounded-r-[12px] border-l-2 border-[#d1d1cd] bg-[#f4f1ea] px-4 py-3 text-[14px] leading-[1.6] text-[#72706b]">
+            {block.lines.map((line) => <p key={line.offset}>{renderInlineNodes([line], inlineOptions)}</p>)}
+          </blockquote>
+        );
+      case 'ul':
+      case 'ol': {
+        const List = block.type;
+        return (
+          <List key={index} className={`space-y-1.5 pl-5 ${List === 'ol' ? 'list-decimal' : 'list-disc'}`}>
+            {block.lines.map((line) => <li key={line.offset}>{renderInlineNodes([line], inlineOptions)}</li>)}
+          </List>
+        );
+      }
+      case 'p':
+        return <p key={index}>{renderInlineNodes(block.lines, inlineOptions)}</p>;
+    }
+  };
+
+  function gap(offset: number, index: number) {
+    if (!imageActions) return null;
+    const active = move.highlight === offset;
+    const label = move.moving ? '移动到这里' : '插入图片';
+    return (
+      <button type="button" disabled={imageActions.disabled}
+        aria-label={label + '（位置 ' + (index + 1) + '）'} title={label}
+        data-image-gap={offset}
+        onClick={() => move.moving ? move.place(offset) : imageActions.insert(offset)}
+        className="group relative flex h-7 w-full select-none items-center justify-center rounded text-xs text-teal-800 focus-visible:outline-teal-600">
+        <span aria-hidden className={'absolute inset-x-0 border-t ' + (active ? 'border-t-2 border-teal-700'
+          : move.moving ? 'border-dashed border-teal-400' : 'border-transparent group-hover:border-teal-300 group-focus-visible:border-teal-300')} />
+        <span className={'relative flex h-5 items-center rounded-full border px-1 ' +
+          (active ? 'border-teal-700 bg-teal-700 text-white' : move.moving ? 'border-teal-200 bg-teal-50' :
+            'border-stone-200 bg-[#fdfbfa] text-stone-400 group-hover:border-teal-300 group-hover:text-teal-800 group-focus-visible:text-teal-800')}>
+          {!move.moving && <Plus size={12} aria-hidden />}
+          <span className={'px-1 ' + (move.moving ? '' : 'hidden group-hover:inline group-focus-visible:inline')}>{label}</span>
+        </span>
+      </button>
+    );
+  }
+
   return (
-    <article className={seamless
-      ? 'space-y-4 text-[16px] font-normal leading-[1.7] text-[#27251e]'
-      : 'space-y-4 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5]/60 px-6 py-6 text-[16px] font-normal leading-[1.65] text-[#27251e]'}>
-      {blocks.map((block, index) => {
-        switch (block.type) {
-          case 'h1':
-            return <h1 key={index} className="text-[20px] font-medium leading-[1.35]">{renderInlineNodes(block.lines, inlineOptions)}</h1>;
-          case 'h2':
-            return <h2 key={index} className="mt-6 border-l-2 border-[#27251e] pl-3 text-[17px] font-medium leading-[1.4]">{renderInlineNodes(block.lines, inlineOptions)}</h2>;
-          case 'h3':
-            return <h3 key={index} className="mt-4 text-[15px] font-medium leading-[1.45]">{renderInlineNodes(block.lines, inlineOptions)}</h3>;
-          case 'hr':
-            return <hr key={index} className="my-4 border-[#e5e3de]" />;
-          case 'image':
-            return (
-              <figure key={index} className="my-4 space-y-2">
-                <div className="overflow-hidden rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-1.5">
-                  <ZoomImage key={block.url} src={block.url} alt={block.alt || '文章配图'} className="mx-auto max-h-[420px] w-full rounded-[8px] object-contain" />
-                </div>
-                {imageActions && (
-                  <div className="flex select-none justify-center gap-2 text-xs font-medium">
-                    <button type="button" disabled={imageActions.disabled} onClick={() => imageActions.replace(block)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-2 text-teal-800 hover:bg-teal-50 disabled:opacity-50">
-                      <Replace size={14} aria-hidden />替换图片
-                    </button>
-                    <button type="button" disabled={imageActions.disabled} onClick={() => imageActions.remove(block)}
-                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-stone-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-50">
-                      <Trash2 size={14} aria-hidden />删除图片
-                    </button>
-                  </div>
-                )}
-                {block.alt && <figcaption className="text-center text-[12px] text-[#92918b]">{block.alt}</figcaption>}
-              </figure>
-            );
-          case 'blockquote':
-            return (
-              <blockquote key={index} className="rounded-r-[12px] border-l-2 border-[#d1d1cd] bg-[#f4f1ea] px-4 py-3 text-[14px] leading-[1.6] text-[#72706b]">
-                {block.lines.map((line) => <p key={line.offset}>{renderInlineNodes([line], inlineOptions)}</p>)}
-              </blockquote>
-            );
-          case 'ul':
-          case 'ol': {
-            const List = block.type;
-            return (
-              <List key={index} className={`space-y-1.5 pl-5 ${List === 'ol' ? 'list-decimal' : 'list-disc'}`}>
-                {block.lines.map((line) => <li key={line.offset}>{renderInlineNodes([line], inlineOptions)}</li>)}
-              </List>
-            );
-          }
-          case 'p':
-            return <p key={index}>{renderInlineNodes(block.lines, inlineOptions)}</p>;
-        }
-      })}
+    <article ref={move.article} {...move.handlers} className={(imageActions ? '' : 'space-y-4 ') + (seamless
+      ? 'text-[16px] font-normal leading-[1.7] text-[#27251e]'
+      : 'rounded-[12px] border border-[#e5e3de] bg-[#faf8f5]/60 px-6 py-6 text-[16px] font-normal leading-[1.65] text-[#27251e]')}>
+      {blocks.map((block, index) => (
+        <Fragment key={index}>
+          {gap(block.start, index)}
+          {renderBlock(block, index)}
+        </Fragment>
+      ))}
+      {gap(markdown.length, blocks.length)}
+      {move.moving && move.highlight !== null && (
+        <img aria-hidden ref={move.ghost} src={move.moving.url} alt="" referrerPolicy="no-referrer"
+          className="pointer-events-none fixed left-3 top-3 z-50 h-16 w-24 rounded-lg border-2 border-teal-700 bg-white object-contain opacity-90 shadow-lg" />
+      )}
     </article>
   );
 }

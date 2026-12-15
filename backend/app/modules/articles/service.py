@@ -5,13 +5,21 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
 from app.core import writing_memory
-from app.core.models import Article, RuntimeKV, Template, TopicBriefing, utcnow
-from app.core.responses import ArticleStatus, SelfRating
+from app.core.models import (
+    Article,
+    DraftSnapshot,
+    FinalSnapshot,
+    RuntimeKV,
+    Template,
+    TopicBriefing,
+    utcnow,
+)
+from app.core.responses import ArticleStatus, SelfRating, TopicStatus
 from app.modules.articles.schemas import ArticlePublishRequest
 
 DEFAULT_WEEKLY_TARGET = 5
@@ -223,6 +231,32 @@ def get_article(db: Session, article_id: int) -> dict[str, Any]:
     if article is None:
         raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
     return _enrich_articles(db, [article])[0]
+
+
+def delete_article(db: Session, article_id: int, expected_updated_at: str) -> dict[str, Any]:
+    article = db.get(Article, article_id, with_for_update=True)
+    if article is None:
+        raise HTTPException(status_code=404, detail="稿件已删除或不存在")
+    if article.updated_at.isoformat() != expected_updated_at:
+        raise HTTPException(status_code=409, detail="稿件已更新，请刷新列表后重新确认删除。")
+
+    topic_id = article.topic_id
+    topic = db.get(TopicBriefing, topic_id, with_for_update=True) if topic_id else None
+    keys = [f"studio_{kind}:{article_id}" for kind in ("variants", "annotations", "images")]
+    db.execute(delete(RuntimeKV).where(RuntimeKV.key.in_(keys)))
+    for model in (DraftSnapshot, FinalSnapshot):
+        db.execute(delete(model).where(model.article_id == article_id))
+    db.execute(
+        update(Template).where(Template.source_article_id == article_id).values(source_article_id=None)
+    )
+    db.delete(article)
+    db.flush()
+    if topic and topic.status == TopicStatus.DRAFTED.value:
+        remaining = db.scalar(select(Article.id).where(Article.topic_id == topic.id).limit(1))
+        if remaining is None:
+            topic.status = TopicStatus.PENDING.value
+    db.commit()
+    return {"deleted": True, "id": article_id}
 
 
 def get_weekly_review(db: Session, *, include_content: bool = True) -> list[dict[str, Any]]:

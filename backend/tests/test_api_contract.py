@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from fastapi.testclient import TestClient
 
+from app.core.database import get_db
+from app.core.models import DraftSnapshot, FinalSnapshot, RuntimeKV
+from app.main import app
 from app.modules.sources.service import _parse_feed_xml
 
 
@@ -516,3 +521,37 @@ def test_module4_studio_and_module5_articles_closed_loop(client: TestClient) -> 
 
     bad_target = client.put("/api/v1/articles/weekly-target", json={"weekly_target": 0})
     assert bad_target.status_code == 422
+
+
+def test_delete_only_confirmed_article_and_its_studio_records(client: TestClient) -> None:
+    payload = {"topic_id": 1, "template_id": 1, "material_ids": [1]}
+    draft = _assert_ok(client.post("/api/v1/studio/generate", json=payload))
+    sibling = _assert_ok(client.post("/api/v1/studio/generate", json=payload))
+    article_id = draft["id"]
+    path = f"/api/v1/articles/{article_id}"
+    published = _assert_ok(client.patch(path + "/publish", json={
+        "status": "published", "publish_url": "https://example.org/article", "review_note": "复盘",
+        "use_workspace": True,
+    }))
+    assert client.delete(path).status_code == 422
+    assert client.delete(path, params={"expected_updated_at": draft["updated_at"]}).status_code == 409
+    keys = [f"studio_{kind}:{article_id}" for kind in ("annotations", "images", "variants")]
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        for key in keys[:2]:
+            db.add(RuntimeKV(key=key, value={"items": []}))
+        db.commit()
+        assert db.get(DraftSnapshot, (article_id, 1)) and db.get(FinalSnapshot, article_id)
+        assert db.get(RuntimeKV, keys[2])
+    params = {"expected_updated_at": published["updated_at"]}
+    assert _assert_ok(client.delete(path, params=params)) == {"deleted": True, "id": article_id}
+    assert client.get(path).status_code == 404
+    assert client.delete(path, params=params).status_code == 404
+    assert _assert_ok(client.get("/api/v1/topics/1"))["status"] == "drafted"
+    assert client.get(f"/api/v1/articles/{sibling['id']}").status_code == 200
+    weekly = _assert_ok(client.get("/api/v1/articles/weekly-review"))
+    assert all(a["id"] != article_id for group in weekly for a in group["articles"])
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        assert db.get(DraftSnapshot, (article_id, 1)) is None
+        assert db.get(FinalSnapshot, article_id) is None
+        assert all(db.get(RuntimeKV, key) is None for key in keys)
+        assert db.get(RuntimeKV, f"studio_variants:{sibling['id']}")

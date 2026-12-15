@@ -48,6 +48,13 @@ export async function fetchArticlesList(
   return requestData<ArticleListResult>(path);
 }
 
+export function deleteArticle(article: Article) {
+  const query = new URLSearchParams({ expected_updated_at: article.updated_at });
+  return requestData<{ deleted: boolean; id: number }>('/articles/' + article.id + '?' + query, {
+    method: 'DELETE',
+  });
+}
+
 export async function fetchTemplatesForFilter(): Promise<{
   data: Template[];
 }> {

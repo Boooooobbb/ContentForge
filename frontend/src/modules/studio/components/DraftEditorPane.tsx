@@ -12,7 +12,8 @@ import { findNearestTextRange, toStudioOffset, type CreateAnnotationPayload } fr
 import { DraftVariantsBar } from './DraftVariantsBar';
 import type { Story } from '@/shared/StoryDialog';
 import { ReportImagePicker } from './ReportImagePicker';
-import { getMarkdownPreviewSelection, MarkdownPreview, type PreviewImage } from './MarkdownPreview';
+import { insertImage, removeOrMoveImage, type PreviewImage } from './previewImages';
+import { getMarkdownPreviewSelection, MarkdownPreview } from './MarkdownPreview';
 
 type EditorViewMode = 'edit' | 'split' | 'preview';
 
@@ -136,7 +137,7 @@ export function DraftEditorPane({
     /^!\[[^\]]*\]\(\S+\)$/m.test(draftMarkdown) ? 'preview' : 'edit',
   );
   const [selectedExcerpt, setSelectedExcerpt] = useState<SelectedExcerpt | null>(null);
-  const [replacing, setReplacing] = useState<PreviewImage | null>(null);
+  const [picker, setPicker] = useState<{ offset: number; image?: PreviewImage } | null>(null);
   const [imageEdit, setImageEdit] = useState<{ before: string; after: string; message: string } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -243,32 +244,33 @@ export function DraftEditorPane({
     setViewMode(mode);
   };
 
-  function updateImage(image: PreviewImage, url?: string) {
-    setReplacing(null);
-    const { offset, text } = image;
-    if (actionsDisabled || draftMarkdown.slice(offset, offset + text.length) !== text) return;
-    // Target this occurrence only, even when several images share the same URL.
-    let before = draftMarkdown.slice(0, offset);
-    let after = draftMarkdown.slice(offset + text.length);
-    if (!url) {
-      before = before.replace(/[ \t]+$/, '');
-      if (after.trim()) after = after.replace(/^(?:[ \t]*\r?\n){1,2}/, '');
-      else {
-        before = before.trimEnd();
-        after = '';
-      }
-    }
-    const next = before + (url ? '![](' + url + ')' : '') + after;
+  function editImage(next: string, message: string) {
+    if (actionsDisabled || next === draftMarkdown) return;
     clearSelection();
-    onCursorChange?.(before.length);
-    setImageEdit({ before: draftMarkdown, after: next, message: url ? '已替换图片' : '已删除图片' });
+    setImageEdit({ before: draftMarkdown, after: next, message });
     onMarkdownChange(next);
+  }
+
+  function chooseImage(url: string) {
+    if (!picker) return;
+    const { offset, image } = picker;
+    setPicker(null);
+    const snippet = '![](' + url + ')';
+    if (!image) {
+      editImage(insertImage(draftMarkdown, offset, snippet), '已插入图片');
+    } else if (draftMarkdown.slice(offset, offset + image.text.length) === image.text) {
+      const next = draftMarkdown.slice(0, offset) + snippet + draftMarkdown.slice(offset + image.text.length);
+      editImage(next, '已替换图片');
+    }
   }
 
   const imageActions = {
     disabled: actionsDisabled,
-    replace: setReplacing,
-    remove: (image: PreviewImage) => updateImage(image),
+    insert: (offset: number) => setPicker({ offset }),
+    replace: (image: PreviewImage) => setPicker({ image, offset: image.offset }),
+    remove: (image: PreviewImage) => editImage(removeOrMoveImage(draftMarkdown, image), '已删除图片'),
+    move: (image: PreviewImage, offset: number) =>
+      editImage(removeOrMoveImage(draftMarkdown, image, offset), '已移动图片'),
   };
 
   const handleMarkdownChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -399,10 +401,10 @@ export function DraftEditorPane({
         )}
       </div>
 
-      {replacing && (
+      {picker && (
         <ReportImagePicker article={article} checkedReports={checkedReports}
-          current={replacing.url} markdown={draftMarkdown}
-          onChoose={url => updateImage(replacing, url)} onClose={() => setReplacing(null)} />
+          current={picker.image?.url} markdown={draftMarkdown}
+          onChoose={chooseImage} onClose={() => setPicker(null)} />
       )}
       {imageEdit && imageEdit.after === draftMarkdown && draftMarkdown !== article.content_markdown && (
         <div role="status" className="flex shrink-0 items-center gap-3 border-b border-teal-100 bg-teal-50 px-4 py-2 text-xs text-teal-900">
@@ -545,7 +547,7 @@ export function DraftEditorPane({
               />
             </div>
 
-            <div className="min-h-0 overflow-y-auto bg-[#fdfbfa] px-6 py-5">
+            <div data-preview-scroll className="min-h-0 overflow-y-auto bg-[#fdfbfa] px-6 py-5">
               <div className="mb-3 text-[11px] font-normal text-[#92918b]">
                 实时阅读预览
               </div>
@@ -568,7 +570,7 @@ export function DraftEditorPane({
       )}
 
       {viewMode === 'preview' && (
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8">
+        <div data-preview-scroll className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8">
           <div
             className={`mx-auto w-full pb-12 ${
               focusMode ? 'max-w-[820px] sm:py-2' : 'max-w-[740px]'

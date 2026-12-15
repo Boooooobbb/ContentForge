@@ -13,6 +13,7 @@ import {
   Loader2,
   Minus,
   Plus,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -21,6 +22,7 @@ import {
   Button,
   Card,
   EmptyState,
+  Modal,
   NoticeBanner,
   PageHeader,
   PillChip,
@@ -38,6 +40,7 @@ import {
 } from '@/shared/types';
 import {
   backfillArticlePublish,
+  deleteArticle,
   fetchArticlesList,
   fetchTemplatesForFilter,
   fetchWeeklyReview,
@@ -147,6 +150,9 @@ export function ArticlesPage() {
   );
   const [savingTarget, setSavingTarget] = useState<boolean>(false);
   const [targetError, setTargetError] = useState<string | null>(null);
+
+  const [deleteTarget, setDeleteTarget] = useState<Article | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Publish backfill modal state
   const [editingArticle, setEditingArticle] = useState<Article | null>(null);
@@ -329,6 +335,33 @@ export function ArticlesPage() {
     } else if (event.key === 'Escape') {
       event.preventDefault();
       closeTargetPopover();
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setFeedback(null);
+    try {
+      await deleteArticle(deleteTarget);
+      setDeleteTarget(null);
+      setArticles(prev => prev.filter(a => a.id !== deleteTarget.id));
+      setWeeklyGroups([]);
+      for (const key of ['articles:', 'topics:', 'studio:', 'templates:']) invalidateCache(key);
+      setFeedback({ variant: 'success', message: '已删除《' + deleteTarget.title + '》及其复盘记录。' });
+      const refreshed = await loadListData();
+      if (refreshed) {
+        emitWeeklyTargetUpdated({
+          weeklyTarget: refreshed.weekly_target,
+          publishedCount: refreshed.published_count,
+        });
+      }
+      if (activeTab === 'weekly') await loadWeeklyData();
+    } catch (err) {
+      setDeleteTarget(null);
+      setFeedback({ variant: 'error', message: err instanceof Error ? err.message : '删除稿件失败' });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -724,7 +757,6 @@ export function ArticlesPage() {
                         )}
                       </div>
 
-                      {/* Right actions: 1 primary CTA + overflow menu */}
                       <div className="flex shrink-0 items-center gap-1.5">
                         <Button
                           variant="outline"
@@ -738,6 +770,10 @@ export function ArticlesPage() {
                           {isPublished ? '发布与复盘' : '继续编辑'}
                         </Button>
 
+                        <Button variant="ghost" size="xs" className="text-red-700 hover:bg-red-50"
+                          icon={<Trash2 size={14} />} onClick={() => setDeleteTarget(article)}>
+                          删除
+                        </Button>
                         <ActionMenu
                           size="xs"
                           ariaLabel={`稿件 ${article.title} 更多操作`}
@@ -781,11 +817,27 @@ export function ArticlesPage() {
           onSendArticleToExtract={(articleId) =>
             navigate(`/templates?extractFromArticleId=${articleId}`)
           }
+          onDeleteArticle={setDeleteTarget}
           onEditArticle={(articleId) =>
             navigate(`/studio?articleId=${articleId}`)
           }
         />
       )}
+
+      <Modal open={!!deleteTarget} title="删除稿件？" size="md"
+        onClose={() => { if (!deleting) setDeleteTarget(null); }}
+        footer={<>
+          <Button variant="outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>取消</Button>
+          <Button variant="danger" disabled={deleting} onClick={() => void handleDelete()}>
+            {deleting ? '删除中…' : '确认删除'}
+          </Button>
+        </>}>
+        <p className="break-words text-sm font-medium text-stone-900">《{deleteTarget?.title}》</p>
+        <p className="mt-3 text-sm leading-6 text-stone-600">
+          将永久删除这篇稿件的所有方案、批注、配图记录和复盘，无法撤销。参考素材和模板会保留。
+          {deleteTarget?.status === 'published' && '外部平台已发布的文章不受影响。'}
+        </p>
+      </Modal>
 
       {/* Publish Backfill Modal */}
       <PublishBackfillModal

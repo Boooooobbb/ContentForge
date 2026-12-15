@@ -8,7 +8,7 @@ import { fetchReportOriginals, type ReportOriginal } from '../api';
 interface Props {
   article: Article;
   checkedReports: Story['reports'];
-  current: string;
+  current?: string;
   markdown: string;
   onChoose: (url: string) => void;
   onClose: () => void;
@@ -36,6 +36,7 @@ function OriginalCard({ image, status, onChoose }: {
 }
 
 export function ReportImagePicker({ article, checkedReports, current, markdown, onChoose, onClose }: Props) {
+  const title = current ? '替换图片' : '插入图片';
   const dialog = useRef<HTMLDialogElement>(null);
   const [items, setItems] = useState<ReportOriginal[]>([]);
   const [loading, setLoading] = useState(true);
@@ -89,16 +90,16 @@ export function ReportImagePicker({ article, checkedReports, current, markdown, 
   const sources = [...new Set(items.map(img => img.source))];
   const visible = source ? items.filter(img => img.source === source) : items;
   return (
-    <dialog ref={dialog} aria-label="替换图片" onCancel={onClose}
+    <dialog ref={dialog} aria-label={title} onCancel={onClose}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
       className="m-auto w-[94vw] max-w-4xl overflow-hidden rounded-2xl border border-stone-200 bg-[#faf8f5] p-0 text-stone-800 shadow-xl backdrop:bg-stone-900/40">
       <div className="flex max-h-[85dvh] flex-col">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 p-4">
           <div className="min-w-0 flex-1">
-            <h3 className="text-base font-medium">替换图片</h3>
+            <h3 className="text-base font-medium">{title}</h3>
             <p className="mt-1 text-xs text-stone-500">从稿件关联和当前勾选的报道中选择原图，点击图片可放大。</p>
           </div>
-          <button type="button" aria-label="关闭换图面板" className="rounded-lg p-2 hover:bg-stone-200" onClick={onClose}>
+          <button type="button" aria-label={current ? "关闭换图面板" : "关闭插图面板"} className="rounded-lg p-2 hover:bg-stone-200" onClick={onClose}>
             <X size={18} />
           </button>
         </div>
@@ -115,7 +116,7 @@ export function ReportImagePicker({ article, checkedReports, current, markdown, 
             部分报道未能加载。<button type="button" disabled={loading} className="underline" onClick={() => setAttempt(n => n + 1)}>重试</button>
           </p>}
           {!loading && !error && !items.some(img => !markdown.includes('](' + img.url + ')')) &&
-            <p className="mb-3 text-sm text-stone-600">暂无其他可用原图，可在参考素材中勾选更多报道后再来替换。</p>}
+            <p className="mb-3 text-sm text-stone-600">暂无其他可用原图，可在参考素材中勾选更多报道。</p>}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
             {visible.map(img => <OriginalCard key={img.url} image={img} onChoose={onChoose}
               status={img.url === current ? '当前图片' : markdown.includes('](' + img.url + ')') ? '正文已用' : ''} />)}
