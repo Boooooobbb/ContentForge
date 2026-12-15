@@ -5,7 +5,6 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from threading import Barrier
 from typing import Any
 
 import pytest
@@ -270,231 +269,93 @@ def test_novelty_sort_respects_lookback_and_breaks_ties_by_composite_then_id(
     assert signals[-1]["similar_covered_title"] == "Vector indexing design"
 
 
-def test_empty_body_cluster_reports_funnel_and_merges_today_matches(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    now = utcnow().replace(hour=6)
-    day = now.date().isoformat()
-    monkeypatch.setattr(service, "utcnow", lambda: now)
-    title = "Vector database launch benchmark"
-    yesterday = (now - timedelta(days=1)).date().isoformat()
-    with contextmanager(app.dependency_overrides[get_db])() as db:
-        db.execute(update(TopicBriefing).values(briefing_date=yesterday))
-        db.execute(update(Material).values(fetched_at=now - timedelta(days=2)))
-        sources = list(db.scalars(select(Source).order_by(Source.id).limit(3)))
-        for source, weight in zip(sources, [9, 7, 5], strict=True):
-            source.weight = weight
-        db.add_all(
-            [
-                TopicBriefing(title=title, status="ignored", briefing_date=day),
-                TopicBriefing(title=title, status="selected", briefing_date=yesterday),
-            ]
-        )
+def _prepare_hot_ranks() -> list[int]:
+    from app.core.models import HotRank
+    from app.core.seed import AIHOT_HOT_URL
 
-        def ingest(name: str, source: Source, hours_ago: int = 1, **fields: Any) -> Material:
-            timestamp = now - timedelta(hours=hours_ago)
-            material = Material(
-                title=name,
-                source_id=source.id,
-                source_name=source.name,
-                fetched_at=timestamp,
-                published_at=timestamp,
-                **({"summary": MATERIAL_TEXT, "content": MATERIAL_TEXT * 10} | fields),
-            )
+    now = utcnow()
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        source = Source(name="AIHOT", source_type="rss", url=AIHOT_HOT_URL)
+        db.add(source)
+        db.flush()
+        ids = []
+        for i in range(1, 7):
+            material = Material(title=f"Event {i}", summary="AI", fetched_at=now)
             db.add(material)
             db.flush()
-            return material
-
-        first = ingest(
-            "Vector database launch architecture", sources[0], url="https://example.com/vector"
-        )
-        second = ingest("Vector database launch performance", sources[1])
-        third = ingest("Archaeologists catalog ancient pottery", sources[2])
-        ingest(
-            "Vector database launch syndicated", sources[1], url=first.url + "?utm_source=mirror"
-        )
-        ingest("Additional datacenter reporting", sources[0], hours_ago=2)
-        ingest("Sponsorship press release", sources[2])
-        ingest("FYI", sources[2], summary="Short", content="Short")
-        first_id, second_id, third_id = first.id, second.id, third.id
+            ids.append(material.id)
+            db.add(
+                HotRank(
+                    source_id=source.id,
+                    material_id=material.id,
+                    rank=i,
+                    source_count=i + 1,
+                    latest="12-15 14:00",
+                    synced_at=now,
+                )
+            )
+        db.add(RuntimeKV(key=f"aihot:headlines:{source.id}", value={str(ids[0]): "First headline"}))
         db.commit()
-
-    class ClusterStub:
-        def __init__(self) -> None:
-            self.title = title
-            self.ids = [first_id, second_id, first_id, 99999]
-            self.calls = 0
-
-        async def cluster_materials(
-            self, materials: list[dict[str, Any]], keywords: list[str], **options: Any
-        ) -> list[dict[str, Any]]:
-            self.calls += 1
-            assert keywords == ["Vector"]
-            assert options["max_clusters"] == 1
-            assert options["strategy_preset"] == "deep"
-            assert options["recent_topic_titles"]
-            by_id = {material["id"]: material for material in materials}
-            assert set(by_id) == {first_id, second_id, third_id}
-            assert by_id[first_id]["weight"] == 9
-            assert len(by_id[first_id]["content"]) > 600
-            assert set(by_id[first_id]) == set(_material(1)) | {"pregroup_id", "pregroup_size"}
-            assert by_id[first_id]["pregroup_id"] == by_id[second_id]["pregroup_id"]
-            assert by_id[first_id]["pregroup_id"] != by_id[third_id]["pregroup_id"]
-            return [
-                {
-                    "title": self.title,
-                    "material_ids": self.ids,
-                    "recommended_category": "deep_dive",
-                    "timeliness_score": 15,
-                }
-            ]
-
-    stub = ClusterStub()
-    monkeypatch.setattr(service, "get_llm_client", lambda: stub)
-    assert (
-        client.put(
-            STRATEGY,
-            json={
-                "preset": "deep",
-                "window_hours": 6,
-                "max_daily_topics": 1,
-                "per_source_cap": 1,
-                "focus_keywords": ["Vector"],
-                "mute_keywords": ["Sponsorship"],
-            },
-        ).status_code
-        == 200
-    )
-
-    response = client.post(f"{TOPICS}/cluster")
-    assert response.status_code == 200
-    [created] = response.json()["data"]
-    assert [material["id"] for material in created["materials"]] == [first_id, second_id]
-    assert all("weight" not in material for material in created["materials"])
-    assert created["timeliness_score"] == 99
-    assert created["heat_score"] == 69
-    assert created["recommended_template_category"] == "deep_dive"
-    assert set(created["dimension_scores"]) == {
-        "heat",
-        "timeliness",
-        "relevance",
-        "depth",
-        "track_record",
-    }
-    signals = created["scientific_signals"]
-    assert set(signals) == {
-        "novelty",
-        "independent_sources",
-        "half_life_hours",
-        "evidence_density",
-        "feedback_adjustment",
-        "similar_covered_title",
-        "matched_keywords",
-        "signal_tags",
-        "preset",
-        "breakdown",
-    }
-    assert signals["independent_sources"] == 2
-    assert signals["matched_keywords"] == ["Vector"]
-    assert signals["half_life_hours"] == 54
-    assert {item["key"] for item in signals["breakdown"]} == set(created["dimension_scores"]) | {
-        "novelty"
-    }
-    assert all(
-        set(item) == {"key", "label", "score", "weight", "note"} for item in signals["breakdown"]
-    )
-
-    report = client.get(STRATEGY).json()["data"]["last_run"]
-    assert report == {
-        "ran_at": now.isoformat(),
-        "preset": "deep",
-        "scanned": 7,
-        "in_window": 7,
-        "filtered_low_quality": 1,
-        "filtered_muted": 1,
-        "filtered_duplicate": 1,
-        "filtered_source_cap": 1,
-        "kept_for_clustering": 3,
-        "pregroups_count": 2,
-        "llm_clusters": 1,
-        "deduped_against_today": 0,
-        "created_topics": 1,
-        "used_fallback_window": False,
-    }
-
-    # Half of each cluster's materials overlap, even though the title changed.
-    stub.title = "Independent corroboration"
-    stub.ids = [first_id, third_id]
-    [merged] = client.post(f"{TOPICS}/cluster", json={}).json()["data"]
-    assert merged["id"] == created["id"]
-    assert merged["title"] == title
-    assert merged["source_count"] == 3
-    assert merged["scientific_signals"]["independent_sources"] == 3
-    assert [material["id"] for material in merged["materials"]] == [first_id, second_id, third_id]
-
-    # A case and punctuation variant still matches when its material overlap is below 50%.
-    stub.title = "VECTOR Database Launch: Benchmark!"
-    stub.ids = [third_id]
-    [repeated] = client.post(f"{TOPICS}/cluster").json()["data"]
-    assert repeated == merged
-    latest = client.get(STRATEGY).json()["data"]["last_run"]
-    assert latest == report | {"deduped_against_today": 1, "created_topics": 0}
-    [cached] = client.post(f"{TOPICS}/cluster", json={"force_recluster": False}).json()["data"]
-    assert cached == repeated
-    assert stub.calls == 3
-    with contextmanager(app.dependency_overrides[get_db])() as db:
-        assert db.get_one(RuntimeKV, "topics_last_screening_run").value == latest
+        return ids
 
 
-def test_cluster_reports_all_filtered_materials_without_calling_llm(
+def test_top_four_follow_ranks_even_after_edit_and_reorder(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from app.core.models import HotRank
+
+    ids = _prepare_hot_ranks()
+    client.put(STRATEGY, json={"max_daily_topics": 1, "mute_keywords": ["AI"]})
+    path = f"{TOPICS}/cluster"
+    first = client.post(path).json()["data"]
+    assert [t["aihot_rank"] for t in first] == [1, 2, 3, 4]
+    assert [t["materials"][0]["id"] for t in first] == ids[:4]
+    assert first[0]["title"] == "First headline"
+    assert first[1]["aihot_source_count"] == 3
+    assert all("composite_score" not in t for t in first)
+    assert client.patch(
+        f"{TOPICS}/{first[0]['id']}", json={"title": "Editor title", "status": "ignored"}
+    ).is_success
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        ranks = list(db.scalars(select(HotRank).order_by(HotRank.rank)))
+        ranks[0].material_id, ranks[2].material_id = ranks[2].material_id, ranks[0].material_id
+        db.delete(ranks[3])
+        db.commit()
     monkeypatch.setattr(
-        service, "get_llm_client", lambda: pytest.fail("LLM called for an empty pool")
+        scoring, "evaluate_topic_scientific", lambda **kw: pytest.fail("score used")
     )
-    assert client.put(STRATEGY, json={"min_material_chars": 500}).status_code == 200
-
-    response = client.post(f"{TOPICS}/cluster")
-    assert response.status_code == 400
-    report = client.get(STRATEGY).json()["data"]["last_run"]
-    assert report["in_window"] == report["filtered_low_quality"] > 0
-    assert report["kept_for_clustering"] == report["llm_clusters"] == report["created_topics"] == 0
+    updated = client.post(path).json()["data"]
+    assert [t["id"] for t in updated] == [first[i]["id"] for i in [2, 1, 0]]
+    assert updated[2]["title"] == "Editor title"
+    assert updated[2]["status"] == "ignored"
+    assert len(client.get(TOPICS, params={"sort_by": "recent"}).json()["data"]) > 4
 
 
-def test_simultaneous_first_runs_create_one_topic(
+def test_rank_refresh_failure_and_expiry(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    now = utcnow()
-    monkeypatch.setattr(service, "utcnow", lambda: now)
-    material = Material(
-        title="Microscope calibration report",
-        summary=MATERIAL_TEXT,
-        is_manual=True,
-        fetched_at=now,
-        published_at=now,
-    )
+    from app.core.models import HotRank
+
+    _prepare_hot_ranks()
+
+    async def fail_fetch(*args):
+        return {"fetch_mode": "failed", "error_message": "offline"}
+
+    monkeypatch.setattr(service.sources, "fetch_source", fail_fetch)
+    path = f"{TOPICS}/cluster"
+    assert client.post(path, json={"refresh": True}).status_code == 502
+    assert len(client.post(path).json()["data"]) == 4
     with contextmanager(app.dependency_overrides[get_db])() as db:
-        assert db.get(RuntimeKV, "topics_last_screening_run") is None
-        db.add(material)
-        db.flush()
-        material_id = material.id
+        db.execute(update(HotRank).values(synced_at=utcnow() - timedelta(days=1)))
         db.commit()
+    assert client.post(path).json()["data"] == []
 
-    both_screened = Barrier(2, timeout=5)
 
-    class ClusterStub:
-        async def cluster_materials(self, *_: Any, **__: Any) -> list[dict[str, Any]]:
-            both_screened.wait()
-            return [{"title": "Microscope calibration report", "material_ids": [material_id]}]
-
-    monkeypatch.setattr(service, "get_llm_client", ClusterStub)
+def test_concurrent_hot_topics_are_idempotent(client: TestClient) -> None:
+    _prepare_hot_ranks()
     with ThreadPoolExecutor(max_workers=2) as executor:
         requests = [executor.submit(client.post, f"{TOPICS}/cluster") for _ in range(2)]
-        responses = [request.result(timeout=10) for request in requests]
-
-    assert [response.status_code for response in responses] == [200, 200]
-    [first], [second] = (response.json()["data"] for response in responses)
-    assert first["id"] == second["id"]
-    assert [item["id"] for item in second["materials"]] == [material_id]
-    latest = client.get(STRATEGY).json()["data"]["last_run"]
-    assert (latest["created_topics"], latest["deduped_against_today"]) == (0, 1)
+        responses = [req.result(timeout=10) for req in requests]
+    left, right = [[t["id"] for t in r.json()["data"]] for r in responses]
+    assert left == right
+    assert len(set(left)) == 4

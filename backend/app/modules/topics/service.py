@@ -1,11 +1,10 @@
-"""Business logic for Module 2: Topics (今日可写清单 · AI 聚类与规则打分)."""
+"""Business logic for Module 2: Topics (AIHOT 前四名与历史选题管理)."""
 
 from __future__ import annotations
 
 import hashlib
 import re
 from datetime import datetime, timedelta
-from difflib import SequenceMatcher
 from typing import Any
 from urllib.parse import urlparse
 
@@ -15,9 +14,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.llm import get_llm_client
 from app.core.models import (
     Article,
+    HotRank,
     Material,
     RuntimeKV,
     Source,
@@ -29,6 +28,8 @@ from app.core.models import (
     utcnow,
 )
 from app.core.responses import ArticleStatus, TemplateStatus, TopicStatus
+from app.core.seed import AIHOT_HOT_URL
+from app.modules.sources import service as sources
 from app.modules.topics import scoring
 from app.modules.topics.schemas import (
     ManualTopicCreate,
@@ -37,7 +38,7 @@ from app.modules.topics.schemas import (
     TopicUpdate,
 )
 
-VALID_TOPIC_SORTS = {"heat", "balanced", "timeliness", "relevance", "depth", "diversity", "novelty"}
+VALID_TOPIC_SORTS = {"recent", "heat", "balanced", "timeliness", "relevance", "depth", "diversity", "novelty"}
 _STRATEGY_KEY = "topics_screening_config"
 _LAST_RUN_KEY = "topics_last_screening_run"
 _FEEDBACK_STATUSES = (TopicStatus.STARRED.value, TopicStatus.IGNORED.value)
@@ -294,6 +295,7 @@ def _enrich_topics(
     topics: list[TopicBriefing],
     *,
     include_content: bool = True,
+    score: bool = True,
 ) -> list[dict[str, Any]]:
     if not topics:
         return []
@@ -307,10 +309,11 @@ def _enrich_topics(
         template_map = {tpl.id: tpl for tpl in templates}
 
     now = utcnow()
-    strategy = _load_strategy(db)
-    feedback = _feedback_profile(db)
-    references = _novelty_references(db, strategy, now)
-    track_record_map = _build_template_track_record_map(db)
+    if score:
+        strategy = _load_strategy(db)
+        feedback = _feedback_profile(db)
+        references = _novelty_references(db, strategy, now)
+        track_record_map = _build_template_track_record_map(db)
     materials_by_topic = _load_topic_materials(db, topic_ids)
 
     enriched: list[dict[str, Any]] = []
@@ -342,6 +345,9 @@ def _enrich_topics(
             "created_at": topic.created_at.isoformat() if topic.created_at else None,
             "updated_at": topic.updated_at.isoformat() if topic.updated_at else None,
         }
+        if not score:
+            enriched.append(topic_data)
+            continue
         recommendation = scoring.evaluate_topic_scientific(
             topic_data=topic_data,
             linked_mats=linked_mats,
@@ -431,6 +437,9 @@ def list_topics(
             lite_items.sort(key=lambda x: (-int(x["relevance_score"]), -int(x["heat_score"]), -int(x["id"])))
         return lite_items
 
+    if normalized_sort == "recent":
+        topics.sort(key=lambda topic: topic.id, reverse=True)
+        return _enrich_topics(db, topics, include_content=include_content, score=False)
     enriched = _enrich_topics(db, topics, include_content=include_content)
 
     if normalized_sort == "heat":
@@ -486,263 +495,69 @@ def get_topic(db: Session, topic_id: int) -> dict[str, Any]:
     return _enrich_topics(db, [topic])[0]
 
 
-def _resolve_recommended_template(
-    cluster_item: dict[str, Any],
-    active_templates: list[Template],
-) -> Template | None:
-    if not active_templates:
-        return None
-    active_by_id = {tpl.id: tpl for tpl in active_templates}
-    explicit_id = cluster_item.get("recommended_template_id")
-    if isinstance(explicit_id, int) and explicit_id in active_by_id:
-        return active_by_id[explicit_id]
-
-    category = (
-        cluster_item.get("recommended_template_category")
-        or cluster_item.get("recommended_category")
-        or cluster_item.get("template_category")
-        or cluster_item.get("category")
-        or ""
+async def ranked_topics(db: Session, *, refresh: bool = False) -> list[dict[str, Any]]:
+    """One editable briefing per ranked material per Beijing day. Never backfill gaps."""
+    source = db.scalar(
+        select(Source).where(Source.url == AIHOT_HOT_URL, Source.is_active.is_(True))
+        .order_by(Source.id).limit(1)
     )
-    if isinstance(category, str) and category:
-        for tpl in active_templates:
-            if tpl.category == category:
-                return tpl
+    if source is None:
+        return []
+    if refresh:
+        result = await sources.fetch_source(db, source.id)
+        if result["fetch_mode"] == "failed":
+            raise HTTPException(status_code=502, detail=result.get("error_message") or "热点榜同步失败")
 
-    return active_templates[0]
-
-
-def _topics_for_day(db: Session, day: str) -> list[TopicBriefing]:
-    return list(
-        db.scalars(
-            select(TopicBriefing)
-            .where(
-                TopicBriefing.briefing_date == day,
-                TopicBriefing.status != TopicStatus.IGNORED.value,
-            )
-            .order_by(TopicBriefing.heat_score.desc(), TopicBriefing.id.desc())
-        )
-    )
-
-
-def _find_same_day_topic(
-    title: str,
-    material_ids: set[int],
-    today_topics: dict[int, TopicBriefing],
-    today_material_ids: dict[int, set[int]],
-) -> TopicBriefing | None:
-    normalized = _normalize_title(title)
-    best_topic = None
-    best_match = (False, 0.0, 0.0)
-    for topic_id, topic in today_topics.items():
-        similarity = (
-            SequenceMatcher(None, normalized, _normalize_title(topic.title), autojunk=False).ratio()
-            if normalized
-            else 0.0
-        )
-        existing_ids = today_material_ids[topic_id]
-        # The shared IDs must cover at least half of each topic's materials.
-        overlap = len(material_ids & existing_ids) / max(len(material_ids), len(existing_ids))
-        if similarity >= 0.72 or overlap >= 0.5:
-            # Favor a title match when materials appear in multiple existing topics.
-            match = (similarity >= 0.72, overlap, similarity)
-            if match > best_match:
-                best_match, best_topic = match, topic
-    return best_topic
-
-
-async def cluster_recent_materials(
-    db: Session, *, force_recluster: bool = True
-) -> list[dict[str, Any]]:
     now = utcnow()
-    today = today_str(now)
-    if not force_recluster:
-        existing_topics = _topics_for_day(db, today)
-        if existing_topics:
-            return _enrich_topics(db, existing_topics)
-
-    strategy = _load_strategy(db)
-
-    # Hygiene & source balance.
-    material_dicts = [
-        _material_for_scoring(material, weight)
-        for material, weight in db.execute(
-            select(Material, Source.weight)
-            .outerjoin(Source, Source.id == Material.source_id)
-            .where(Material.fetched_at >= pool_start(now))
-            .order_by(Material.fetched_at.desc(), Material.id.desc())
-            .limit(150)
+    day = today_str(now)
+    state = _lock_runtime_state(db, "topics:aihot", now)
+    mapping = dict(state.value.get("topics", {})) if state.value.get("day") == day else {}
+    generated = dict(state.value.get("headlines", {})) if state.value.get("day") == day else {}
+    ranked = db.execute(
+        select(HotRank, Material)
+        .join(Material, Material.id == HotRank.material_id)
+        .where(
+            HotRank.source_id == source.id,
+            HotRank.rank.between(1, 4),
+            HotRank.synced_at >= pool_start(now),
+            Material.fetched_at >= pool_start(now),
         )
-    ]
-    kept_materials, stats = scoring.filter_and_balance_materials(
-        material_dicts, strategy=strategy, now=now
+        .order_by(HotRank.rank)
+    ).all()
+    headlines = db.get(RuntimeKV, f"aihot:headlines:{source.id}")
+    template_id = db.scalar(
+        select(Template.id).where(Template.status == TemplateStatus.ACTIVE.value)
+        .order_by((Template.category == "quick_comment").desc(), Template.id).limit(1)
     )
-    kept_count = stats.pop("kept")
-    report = {
-        "ran_at": now.isoformat(),
-        "preset": strategy["preset"],
-        **stats,
-        "kept_for_clustering": kept_count,
-        "pregroups_count": 0,
-        "llm_clusters": 0,
-        "deduped_against_today": 0,
-        "created_topics": 0,
-    }
-    if not kept_materials:
-        _lock_runtime_state(db, _LAST_RUN_KEY, now).value = report
-        db.commit()
-        if not material_dicts:
-            detail = "原始素材池为空，请先在「信息源管理」抓取订阅源或手动录入素材"
-        else:
-            detail = "没有素材通过选题筛选，请检查素材质量或调整筛选策略"
-        raise HTTPException(status_code=400, detail=detail)
-
-    # Pre-grouping & semantic clustering.
-    references = _novelty_references(db, strategy, now)
-    pregrouped, report["pregroups_count"] = scoring.pregroup_materials(kept_materials)
-    raw_clusters = await get_llm_client().cluster_materials(
-        pregrouped,
-        strategy["effective_focus_keywords"],
-        recent_topic_titles=list(dict.fromkeys(ref["title"] for ref in references))[:30],
-        max_clusters=strategy["max_daily_topics"],
-        strategy_preset=strategy["preset"],
-    )
-    report["llm_clusters"] = len(raw_clusters)
-
-    # Scientific scoring & portfolio selection.
-    active_templates = list(
-        db.scalars(
-            select(Template)
-            .where(Template.status == TemplateStatus.ACTIVE.value)
-            .order_by(Template.id.asc())
-        ).all()
-    )
-
-    materials_by_id = {material["id"]: material for material in kept_materials}
-    source_weights = {
-        material["source_id"]: material["weight"]
-        for material in kept_materials
-        if material["source_id"] is not None and material["weight"] is not None
-    }
-    track_records = _build_template_track_record_map(db)
-    feedback = _feedback_profile(db)
-    candidates: list[dict[str, Any]] = []
-    for cluster in raw_clusters:
-        title = str(cluster.get("title") or "").strip()[:300]
-        if not title:
-            continue
-        material_ids: dict[int, None] = {}
-        for mid in cluster.get("material_ids") or []:
-            try:
-                material_id = int(mid)
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if material_id in materials_by_id:
-                material_ids[material_id] = None
-        if not material_ids:
-            continue
-
-        linked_materials = [materials_by_id[mid] for mid in material_ids]
-        summary = (
-            str(cluster.get("one_line_summary") or "").strip()
-            or linked_materials[0]["summary"][:160]
-        )
-        template = _resolve_recommended_template(cluster, active_templates)
-        category = template.category if template else None
-        candidate = {
-            "title": title,
-            "one_line_summary": summary,
-            "why_worth_writing": (
-                str(cluster.get("why_worth_writing") or "").strip()
-                or "多源共振话题，契合本 IP 核心关注方向，具备较高可读性与时效价值。"
-            ),
-            "source_count": len(material_ids),
-            "recommended_template_id": template.id if template else None,
-            **scoring.compute_scientific_rule_scores(
-                title=title,
-                summary=summary,
-                materials=linked_materials,
-                source_weights=source_weights,
-                strategy=strategy,
-                template_category=category,
-                now=now,
-            ),
-        }
-        recommendation = scoring.evaluate_topic_scientific(
-            topic_data=candidate,
-            linked_mats=linked_materials,
-            template_category=category,
-            track_record=track_records.get(template.id, 65) if template else 65,
-            strategy=strategy,
-            feedback_profile=feedback,
-            recent_reference_topics=references,
-            now=now,
-        )
-        candidates.append(
-            {
-                "topic": candidate,
-                "material_ids": list(material_ids),
-                "title": title,
-                "one_line_summary": summary,
-                **recommendation,
-            }
-        )
-
-    portfolio = scoring.select_diverse_portfolio(candidates, max_topics=strategy["max_daily_topics"])
-
-    # Compare with the latest daily cards under the same lock used to publish the run report.
-    report_row = _lock_runtime_state(db, _LAST_RUN_KEY, now)
-    today_topics = {topic.id: topic for topic in _topics_for_day(db, today)}
-    today_material_ids = {topic_id: set() for topic_id in today_topics}
-    if today_topics:
-        for topic_id, material_id in db.execute(
-            select(TopicMaterialLink.topic_id, TopicMaterialLink.material_id)
-            .where(TopicMaterialLink.topic_id.in_(today_topics))
-        ):
-            today_material_ids[topic_id].add(material_id)
-
-    resulting_topics: dict[int, TopicBriefing] = {}
-    for candidate in portfolio:
-        topic_data = candidate["topic"]
-        material_ids = set(candidate["material_ids"])
-        topic = _find_same_day_topic(
-            topic_data["title"], material_ids, today_topics, today_material_ids
-        )
+    topics = []
+    for rank, material in ranked:
+        key = str(material.id)
+        topic = db.get(TopicBriefing, mapping[key]) if key in mapping else None
+        title = ((headlines.value.get(key) if headlines else None) or material.title)[:300]
         if topic is None:
             topic = TopicBriefing(
-                **topic_data,
-                briefing_date=today,
-                created_at=now,
-                updated_at=now,
+                title=title, one_line_summary=material.summary, briefing_date=day,
+                recommended_template_id=template_id, source_count=1,
             )
             db.add(topic)
             db.flush()
-            today_topics[topic.id] = topic
-            today_material_ids[topic.id] = set()
-            report["created_topics"] += 1
-        else:
-            report["deduped_against_today"] += 1
-
-        existing_ids = today_material_ids[topic.id]
-        new_ids = [mid for mid in candidate["material_ids"] if mid not in existing_ids]
-        if new_ids:
-            db.add_all(
-                TopicMaterialLink(
-                    topic_id=topic.id,
-                    material_id=mid,
-                    created_at=now,
-                )
-                for mid in new_ids
-            )
-            existing_ids.update(new_ids)
-            topic.source_count = len(existing_ids)
-            topic.updated_at = now
-        resulting_topics[topic.id] = topic
-
-    report_row.value = report
+            db.add(TopicMaterialLink(topic_id=topic.id, material_id=material.id))
+            mapping[key] = topic.id
+            generated[key] = title
+        elif topic.title == generated.get(key) and topic.status == TopicStatus.PENDING.value:
+            # Follow headline changes only while the editor has left the title untouched.
+            topic.title = title
+            generated[key] = title
+        topics.append(topic)
+    state.value = {"day": day, "topics": mapping, "headlines": generated}
+    db.flush()
+    items = _enrich_topics(db, topics, score=False)
+    for item, (rank, _) in zip(items, ranked, strict=True):
+        item["aihot_rank"] = rank.rank
+        item["aihot_source_count"] = rank.source_count
+        item["aihot_latest"] = rank.latest
     db.commit()
-    result = _enrich_topics(db, list(resulting_topics.values()))
-    return sorted(result, key=lambda item: (item["heat_score"], item["id"]), reverse=True)
+    return items
 
 
 def create_manual_topic(db: Session, payload: ManualTopicCreate) -> dict[str, Any]:

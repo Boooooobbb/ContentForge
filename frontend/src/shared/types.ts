@@ -174,6 +174,9 @@ export interface TopicStrategyState {
 }
 
 export interface TopicBriefing {
+  aihot_rank?: number;
+  aihot_source_count?: number;
+  aihot_latest?: string;
   id: number;
   title: string;
   one_line_summary: string;

@@ -175,13 +175,8 @@ def test_module2_topics_cluster_manual_patch_and_merge(client: TestClient) -> No
     assert len(topics[0]["materials"]) >= 1
     assert topics[0]["recommended_template_name"] is not None
 
-    # AI cluster + transparent rule scoring
-    clustered = _assert_ok(client.post("/api/v1/topics/cluster"))
-    assert 3 <= len(clustered) <= 5
-    for item in clustered:
-        assert 1 <= item["heat_score"] <= 100
-        assert 1 <= item["relevance_score"] <= 100
-        assert len(item["materials"]) >= 1
+    # No synced AIHOT ranks: never substitute samples, old topics or manual entries.
+    assert _assert_ok(client.post("/api/v1/topics/cluster")) == []
 
     # Manual jump-queue topic
     manual_topic = _assert_ok(

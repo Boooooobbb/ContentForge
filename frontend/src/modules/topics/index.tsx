@@ -1,6 +1,4 @@
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -20,27 +18,22 @@ import {
   NoticeBanner,
   UnderlineTabs,
 } from '@/shared/components/ui';
-import { getCached, invalidateCache, setCached } from '@/shared/cache';
+import { getCached, invalidateCache, setCached, nextPoolReset, poolDay } from '@/shared/cache';
 import type {
   Article,
   ManualTopicPayload,
   Template,
   TopicBriefing,
-  TopicScreeningStrategy,
-  TopicStrategyState,
 } from '@/shared/types';
 import {
   createManualTopic,
-  DEFAULT_TOPIC_SCREENING_STRATEGY,
   fetchLatestDraft,
-  getTopicStrategy,
   listActiveTemplates,
   listTopics,
   mergeTopics,
   submitHeroInput,
-  syncDueAndCluster,
+  fetchRankedTopics,
   updateTopic,
-  updateTopicStrategy,
   type HeroSubmitMode,
   type TopicMergePayload,
   type TopicUpdatePayload,
@@ -48,24 +41,12 @@ import {
 import { ManualTopicModal } from './ManualTopicModal';
 import { MergeTopicsModal } from './MergeTopicsModal';
 import { TopicCard } from './TopicCard';
-import type { StrategySavingMode } from './TopicStrategyDrawer';
 import {
   formatChineseToday,
   getDeskFilterOptions,
-  getPresetDisplayLabel,
-  isWritableStatus,
   matchesDeskFilter,
-  sortTopicsByLens,
-  TOPIC_RECOMMENDATION_LENSES,
   type TopicDeskFilter,
-  type TopicRecommendationSort,
 } from './utils';
-
-const TopicStrategyDrawer = lazy(() =>
-  import('./TopicStrategyDrawer').then((mod) => ({
-    default: mod.TopicStrategyDrawer,
-  })),
-);
 
 const TOPICS_PAGE_CACHE_KEY = 'topics:page';
 
@@ -73,7 +54,6 @@ interface TopicsPageCache {
   topics: TopicBriefing[];
   activeTemplates: Template[];
   latestDraft: Article | null;
-  strategyState: TopicStrategyState | null;
 }
 
 type TopicsView = 'home' | 'recommended' | 'breaking';
@@ -121,7 +101,6 @@ export function TopicsPage() {
     () => cachedInit?.latestDraft ?? null,
   );
   const [deskFilter, setDeskFilter] = useState<TopicDeskFilter>('writable');
-  const [sortLens, setSortLens] = useState<TopicRecommendationSort>('balanced');
   const [loading, setLoading] = useState(() => !cachedInit);
 
   // Hero quick-start input state
@@ -144,50 +123,68 @@ export function TopicsPage() {
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualSubmittingMode, setManualSubmittingMode] = useState<'stay' | 'studio' | null>(null);
 
-  // Scientific strategy & funnel drawer state
-  const [strategyState, setStrategyState] = useState<TopicStrategyState | null>(
-    () => cachedInit?.strategyState ?? null,
-  );
-  const [strategyDrawerOpen, setStrategyDrawerOpen] = useState(false);
-  const [strategySavingMode, setStrategySavingMode] = useState<StrategySavingMode>(null);
 
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
-  const loadAll = useCallback(async (opts?: { background?: boolean }) => {
-    const showLoading = !opts?.background && !getCached<TopicsPageCache>(TOPICS_PAGE_CACHE_KEY);
+  const requestId = useRef(0);
+  const loadAll = useCallback(async (opts?: { background?: boolean; refresh?: boolean }) => {
+    const id = ++requestId.current;
+    const showLoading = !opts?.background;
     if (showLoading) {
       setLoading(true);
     }
     try {
-      const [topicsRes, templatesRes, draftRes, strategyRes] = await Promise.all([
-        listTopics({ sortBy: 'balanced' }),
+      const ranked = activeView === 'recommended' ? (await fetchRankedTopics(opts?.refresh)).data : [];
+      if (id !== requestId.current) return;
+      const [topicsRes, templatesRes, draftRes] = await Promise.all([
+        listTopics({ sortBy: 'recent', includeContent: false }),
         listActiveTemplates(),
         fetchLatestDraft(),
-        getTopicStrategy(),
       ]);
-      setTopics(topicsRes.data);
+      if (id !== requestId.current) return;
+      const ids = new Set(ranked.map(topic => topic.id));
+      const items = [...ranked, ...topicsRes.data.filter(topic => !ids.has(topic.id))];
+      setTopics(items);
       setActiveTemplates(templatesRes.data);
       setLatestDraft(draftRes.data);
-      setStrategyState(strategyRes.data);
       setCached<TopicsPageCache>(TOPICS_PAGE_CACHE_KEY, {
-        topics: topicsRes.data,
+        topics: items,
         activeTemplates: templatesRes.data,
         latestDraft: draftRes.data,
-        strategyState: strategyRes.data,
       });
+      return ranked.length;
     } catch (err) {
+      if (id !== requestId.current) return;
       setFeedback({
         variant: 'error',
         title: '读取今日选题失败',
         message: err instanceof Error ? err.message : '请确认本地服务正常运行',
       });
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
-  }, []);
+  }, [activeView]);
 
   useEffect(() => {
-    void loadAll({ background: Boolean(getCached<TopicsPageCache>(TOPICS_PAGE_CACHE_KEY)) });
+    void loadAll({ background: activeView !== 'recommended' && Boolean(getCached(TOPICS_PAGE_CACHE_KEY)) });
+    let day = poolDay();
+    let timer: number;
+    const checkDay = () => {
+      window.clearTimeout(timer);
+      if (day !== poolDay()) {
+        day = poolDay();
+        setTopics([]);
+        void loadAll();
+      }
+      timer = window.setTimeout(checkDay, nextPoolReset() + 25);
+    };
+    checkDay();
+    document.addEventListener('visibilitychange', checkDay);
+    return () => {
+      requestId.current++;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', checkDay);
+    };
   }, [loadAll]);
 
   const openView = useCallback(
@@ -199,6 +196,7 @@ export function TopicsPage() {
         setSelectedForMerge([]);
         return;
       }
+      if (next === 'recommended') setDeskFilter('writable');
       setSearchParams({ view: next });
     },
     [setSearchParams],
@@ -220,19 +218,15 @@ export function TopicsPage() {
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [heroText, activeView]);
 
-  const dailyRecommendLimit = Math.max(
-    1,
-    strategyState?.strategy.max_daily_topics ?? DEFAULT_TOPIC_SCREENING_STRATEGY.max_daily_topics,
-  );
 
-  const recommendedWritableTopics = useMemo(() => {
-    const writableCandidates = topics.filter((item) => isWritableStatus(item.status));
-    return sortTopicsByLens(writableCandidates, sortLens).slice(0, dailyRecommendLimit);
-  }, [topics, sortLens, dailyRecommendLimit]);
+  const rankedTopics = useMemo(
+    () => topics.filter((topic) => topic.aihot_rank != null),
+    [topics],
+  );
 
   const filterCounts = useMemo(() => {
     const counts: Record<TopicDeskFilter, number> = {
-      writable: recommendedWritableTopics.length,
+      writable: rankedTopics.length,
       starred: 0,
       drafted: 0,
       ignored: 0,
@@ -244,19 +238,15 @@ export function TopicsPage() {
       if (item.status === 'ignored') counts.ignored += 1;
     }
     return counts;
-  }, [topics, recommendedWritableTopics]);
+  }, [topics, rankedTopics]);
 
   const filteredTopics = useMemo(() => {
     if (deskFilter === 'writable') {
-      return recommendedWritableTopics;
+      return rankedTopics;
     }
     const matched = topics.filter((item) => matchesDeskFilter(item, deskFilter));
-    const active = matched.filter((item) => item.status !== 'ignored');
-    const ignored = matched.filter((item) => item.status === 'ignored');
-    return [...sortTopicsByLens(active, sortLens), ...sortTopicsByLens(ignored, sortLens)];
-  }, [topics, deskFilter, sortLens, recommendedWritableTopics]);
-
-  const topRecommendedId = recommendedWritableTopics[0]?.id ?? null;
+    return matched;
+  }, [topics, deskFilter, rankedTopics]);
 
   const selectedTopicPair = useMemo<[TopicBriefing, TopicBriefing] | null>(() => {
     if (selectedForMerge.length !== 2) return null;
@@ -291,7 +281,7 @@ export function TopicsPage() {
       setFeedback({
         variant: 'success',
         title: res.wasUrl ? '网页链接已存入素材库' : '灵感已存入素材库',
-        message: `已保存「${res.title}」，随时可在订阅与素材中查看或参与聚类。`,
+        message: `已保存「${res.title}」，可在今日素材池查看或手动转为选题。`,
         linkToSources: true,
       });
     } catch (err) {
@@ -312,21 +302,19 @@ export function TopicsPage() {
     }
   };
 
-  const handleSyncAndCluster = async () => {
+  const handleRefreshRanking = async () => {
     setSyncingCluster(true);
     try {
-      const res = await syncDueAndCluster();
       invalidateCache('topics:');
       invalidateCache('sources:');
       invalidateCache('studio:');
-      await loadAll({ background: true });
+      const count = await loadAll({ background: true, refresh: true });
+      if (count === undefined) return;
       setDeskFilter('writable');
-      const syncHint =
-        res.fetchedInserted > 0 ? `先同步了 ${res.fetchedInserted} 条新素材，` : '';
       setFeedback({
         variant: 'success',
         title: '今日选题已更新',
-        message: `${syncHint}为你整理出 ${res.topics.length} 条新选题建议，按热度与相关度排好序。`,
+        message: count ? `已按 AIHOT 榜单顺序展示 ${count} 条选题。` : '暂无榜单，请检查热点榜订阅源是否启用。',
       });
     } catch (err) {
       setFeedback({
@@ -345,16 +333,9 @@ export function TopicsPage() {
       const res = await updateTopic(topicId, patch);
       invalidateCache('topics:');
       invalidateCache('studio:');
-      setTopics((prev) => prev.map((item) => (item.id === topicId ? res.data : item)));
+      setTopics((prev) => prev.map((item) => (item.id === topicId ? { ...item, ...res.data } : item)));
       if (patch.status === 'ignored') {
         setSelectedForMerge((prev) => prev.filter((id) => id !== topicId));
-      }
-      if (patch.status === 'starred' || patch.status === 'ignored') {
-        void getTopicStrategy()
-          .then((strategyRes) => setStrategyState(strategyRes.data))
-          .catch(() => {
-            // Non-blocking background refresh of implicit feedback profile.
-          });
       }
     } catch (err) {
       setFeedback({
@@ -420,11 +401,11 @@ export function TopicsPage() {
       }
 
       setSearchParams({ view: 'recommended' });
-      setDeskFilter('writable');
+      setDeskFilter('all');
       setFeedback({
         variant: 'success',
         title: '新选题已加入清单',
-        message: `「${res.data.title}」已置顶至今日可写列表。`,
+        message: `「${res.data.title}」已加入全部选题。`,
       });
     } finally {
       setManualSubmittingMode(null);
@@ -435,74 +416,7 @@ export function TopicsPage() {
     navigate(`/studio?topicId=${topicId}`);
   };
 
-  const handleSaveStrategy = async (
-    patch: Partial<TopicScreeningStrategy>,
-    rerun: boolean,
-  ) => {
-    setStrategySavingMode(rerun ? 'save_and_rerun' : 'save');
-    try {
-      const saved = await updateTopicStrategy(patch);
-      setStrategyState(saved.data);
-      const presetLabel = getPresetDisplayLabel(
-        saved.data.strategy.preset,
-        saved.data.presets,
-      );
-
-      invalidateCache('topics:');
-      invalidateCache('studio:');
-      if (rerun) {
-        const res = await syncDueAndCluster();
-        await loadAll({ background: true });
-        setDeskFilter('writable');
-        setStrategyDrawerOpen(false);
-        const syncHint =
-          res.fetchedInserted > 0 ? `先同步了 ${res.fetchedInserted} 条新素材，` : '';
-        setFeedback({
-          variant: 'success',
-          title: '筛选策略已生效并完成重筛',
-          message: `已按「${presetLabel}」策略执行筛选，${syncHint}为你更新了 ${res.topics.length} 条精选选题。`,
-        });
-        return;
-      }
-
-      await loadAll({ background: true });
-      setStrategyDrawerOpen(false);
-      setFeedback({
-        variant: 'success',
-        title: '选题筛选策略已保存',
-        message: `当前策略为「${presetLabel}」（回溯 ${saved.data.strategy.window_hours} 小时 · 每日最多 ${saved.data.strategy.max_daily_topics} 条），评分已按新权重刷新。`,
-      });
-    } finally {
-      setStrategySavingMode(null);
-    }
-  };
-
-  const handleResetBalancedStrategy = async () => {
-    setStrategySavingMode('reset');
-    try {
-      const saved = await updateTopicStrategy({
-        ...DEFAULT_TOPIC_SCREENING_STRATEGY,
-        focus_keywords: [...DEFAULT_TOPIC_SCREENING_STRATEGY.focus_keywords],
-        mute_keywords: [...DEFAULT_TOPIC_SCREENING_STRATEGY.mute_keywords],
-        weights: { ...DEFAULT_TOPIC_SCREENING_STRATEGY.weights },
-      });
-      setStrategyState(saved.data);
-      await loadAll();
-      setFeedback({
-        variant: 'success',
-        title: '已恢复均衡日更默认策略',
-        message: '六维权重与筛选阈值已重置为「均衡日更」默认配置。',
-      });
-    } finally {
-      setStrategySavingMode(null);
-    }
-  };
-
   const filterOptions = getDeskFilterOptions();
-  const activePresetLabel = getPresetDisplayLabel(
-    strategyState?.strategy.preset,
-    strategyState?.presets,
-  );
 
   const feedbackNode = feedback ? (
     <NoticeBanner
@@ -678,7 +592,7 @@ export function TopicsPage() {
                 <h1 className="text-[20px] font-medium leading-[1.35] text-[#27251e]">
                   今日推荐选题
                 </h1>
-                <p className="text-[12px] font-normal text-[#92918b]">{formatChineseToday()}</p>
+                <p className="text-[12px] font-normal text-[#92918b]">{formatChineseToday()} · 按 AIHOT 热点榜前四名排列</p>
               </div>
             </div>
 
@@ -701,24 +615,11 @@ export function TopicsPage() {
               />
 
               <div className="flex flex-wrap items-center gap-2 pb-1">
-                <select
-                  aria-label="排序视角"
-                  value={sortLens}
-                  onChange={(e) => setSortLens(e.target.value as TopicRecommendationSort)}
-                  className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
-                >
-                  {TOPIC_RECOMMENDATION_LENSES.map((lens) => (
-                    <option key={lens.value} value={lens.value}>
-                      视角：{lens.label}
-                    </option>
-                  ))}
-                </select>
-
                 <Button
                   size="sm"
                   variant="outline"
                   loading={syncingCluster}
-                  onClick={() => void handleSyncAndCluster()}
+                  onClick={() => void handleRefreshRanking()}
                 >
                   更新选题
                 </Button>
@@ -727,11 +628,6 @@ export function TopicsPage() {
                   size="sm"
                   ariaLabel="选题更多操作"
                   items={[
-                    {
-                      label: '筛选策略与漏斗',
-                      hint: activePresetLabel,
-                      onClick: () => setStrategyDrawerOpen(true),
-                    },
                     {
                       label: mergeMode ? '退出合并模式' : '合并多条选题',
                       onClick: handleToggleMergeMode,
@@ -789,18 +685,18 @@ export function TopicsPage() {
               </Card>
             ) : filteredTopics.length === 0 ? (
               <EmptyState
-                title={deskFilter === 'writable' ? '今日还没有待写选题' : '当前分类下暂无选题'}
+                title={deskFilter === 'writable' ? '暂无 AIHOT 前四名选题' : '当前分类下暂无选题'}
                 description={
                   deskFilter === 'writable'
-                    ? '你可以点击「更新选题」从最新素材中生成建议，或返回首页选择「粘贴突发内容」直接开写。'
-                    : '可以切回「今日可写」或「全部」查看其他选题。'
+                    ? '点击「更新选题」同步 AIHOT 热点榜，或在信息源管理中启用该订阅源。'
+                    : '可以切回「热点前四」或「全部」查看其他选题。'
                 }
                 action={
                   deskFilter === 'writable' ? (
                     <Button
                       variant="primary"
                       loading={syncingCluster}
-                      onClick={() => void handleSyncAndCluster()}
+                      onClick={() => void handleRefreshRanking()}
                     >
                       更新选题
                     </Button>
@@ -821,7 +717,6 @@ export function TopicsPage() {
                     <TopicCard
                       key={topic.id}
                       topic={topic}
-                      isTopRecommended={topic.id === topRecommendedId}
                       mergeMode={mergeMode}
                       mergeSelected={isSelected}
                       mergeDisabled={mergeDisabled}
@@ -854,19 +749,6 @@ export function TopicsPage() {
         onConfirm={handleConfirmMerge}
       />
 
-      {strategyDrawerOpen ? (
-        <Suspense fallback={null}>
-          <TopicStrategyDrawer
-            open={strategyDrawerOpen}
-            strategyState={strategyState}
-            loading={loading}
-            savingMode={strategySavingMode}
-            onClose={() => setStrategyDrawerOpen(false)}
-            onSave={handleSaveStrategy}
-            onResetBalanced={handleResetBalancedStrategy}
-          />
-        </Suspense>
-      ) : null}
     </div>
   );
 }

@@ -7,13 +7,10 @@ import type { TopicUpdatePayload } from './api';
 import {
   extractHost,
   formatShortDateTime,
-  getPresetDisplayLabel,
-  resolveTopicRecommendation,
 } from './utils';
 
 interface TopicCardProps {
   topic: TopicBriefing;
-  isTopRecommended: boolean;
   mergeMode: boolean;
   mergeSelected: boolean;
   mergeDisabled: boolean;
@@ -25,7 +22,6 @@ interface TopicCardProps {
 
 export function TopicCard({
   topic,
-  isTopRecommended,
   mergeMode,
   mergeSelected,
   mergeDisabled,
@@ -35,7 +31,6 @@ export function TopicCard({
   onGoStudio,
 }: TopicCardProps) {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
-  const [breakdownExpanded, setBreakdownExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(topic.title);
   const [draftSummary, setDraftSummary] = useState(topic.one_line_summary);
@@ -45,9 +40,6 @@ export function TopicCard({
   const isStarred = topic.status === 'starred';
   const isIgnored = topic.status === 'ignored';
   const sourceListCount = Math.max(topic.source_count, topic.materials.length);
-  const rec = resolveTopicRecommendation(topic);
-  const signals = rec.scientificSignals;
-  const signalTags = signals.signal_tags.slice(0, 3);
 
   const handleStartEdit = () => {
     setDraftTitle(topic.title);
@@ -115,9 +107,10 @@ export function TopicCard({
                 </label>
               ) : null}
 
-              {isTopRecommended ? (
-                <Badge variant="teal">首选</Badge>
-              ) : topic.is_manual ? (
+              {topic.aihot_rank != null && (
+                <Badge variant="teal">AIHOT 第 {topic.aihot_rank} 名</Badge>
+              )}
+              {topic.is_manual ? (
                 <Badge variant="teal">手动</Badge>
               ) : topic.status !== 'pending' ? (
                 <Badge variant="default">{TOPIC_STATUS_LABELS[topic.status]}</Badge>
@@ -136,14 +129,6 @@ export function TopicCard({
               ) : null}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setBreakdownExpanded((prev) => !prev)}
-              title="查看 6 维评分详情"
-              className="text-[12px] font-medium tabular-nums text-[#72706b] transition-colors hover:text-[#27251e]"
-            >
-              {rec.compositeScore} 分
-            </button>
           </div>
 
           {/* 标题、摘要与核心切入点（或轻编辑态） */}
@@ -211,15 +196,10 @@ export function TopicCard({
                 </p>
               ) : null}
 
-              {signals.similar_covered_title ? (
-                <p className="text-[11px] font-normal leading-[1.45] text-[#92918b]">
-                  与近期《{signals.similar_covered_title}》略有重合，建议差异切入
-                </p>
-              ) : null}
             </div>
           )}
 
-          {/* 原始来源与评分详情按需展开区 */}
+          {/* 原始来源 */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-3 text-[12px] text-[#72706b]">
               <button
@@ -230,97 +210,11 @@ export function TopicCard({
               >
                 {sourcesExpanded ? '收起来源' : `来源 (${sourceListCount})`}
               </button>
-              <span className="text-[#d1d1cd]">·</span>
-              <button
-                type="button"
-                onClick={() => setBreakdownExpanded((prev) => !prev)}
-                aria-expanded={breakdownExpanded}
-                className="transition-colors hover:text-[#27251e]"
-              >
-                {breakdownExpanded ? '收起评分' : '评分详情'}
-              </button>
+              {topic.aihot_rank != null && (
+                <span>{topic.aihot_source_count} 个信源 · 最新进展 {topic.aihot_latest}（北京时间）</span>
+              )}
             </div>
 
-            {breakdownExpanded ? (
-              <div className="space-y-3 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-3">
-                <div className="space-y-1 border-b border-[#e5e3de] pb-2 text-[11px] text-[#72706b]">
-                  <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums text-[#92918b]">
-                    <span>
-                      {rec.label} · 策略：{getPresetDisplayLabel(signals.preset)} · 半衰期 {signals.half_life_hours}h · 独立信源 {signals.independent_sources} 个
-                    </span>
-                    <span>
-                      实证密度 {signals.evidence_density}
-                      {signals.feedback_adjustment !== 0
-                        ? ` · 偏好 ${signals.feedback_adjustment > 0 ? '+' : ''}${signals.feedback_adjustment}`
-                        : ''}
-                    </span>
-                  </div>
-                  <p>推荐依据：{rec.reason}</p>
-                  {signalTags.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      {signalTags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-full border border-[#e5e3de] bg-[#f4f1ea] px-2 py-0.5 text-[11px] text-[#72706b]"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-
-                <div className="space-y-2.5">
-                  {signals.breakdown.map((item) => {
-                    const clamped = Math.max(0, Math.min(100, Math.round(item.score)));
-                    const weightPct = Math.round(item.weight * 100);
-                    return (
-                      <div key={item.key} className="space-y-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-[12px] font-medium text-[#27251e]">
-                              {item.label}
-                            </span>
-                            <span className="text-[11px] tabular-nums text-[#92918b]">
-                              权重 {weightPct}%
-                            </span>
-                          </div>
-                          <span className="text-[12px] font-medium tabular-nums text-[#27251e]">
-                            {clamped}
-                            <span className="font-normal text-[#92918b]"> / 100</span>
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e5e3de]">
-                          <div
-                            className="h-full rounded-full bg-[#016a71] transition-all duration-300"
-                            style={{ width: `${clamped}%` }}
-                          />
-                        </div>
-                        {item.note ? (
-                          <p className="text-[11px] font-normal leading-[1.4] text-[#72706b]">
-                            {item.note}
-                          </p>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {signals.matched_keywords.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5 border-t border-[#e5e3de] pt-2">
-                    <span className="text-[11px] text-[#92918b]">命中关键词</span>
-                    {signals.matched_keywords.map((kw) => (
-                      <span
-                        key={kw}
-                        className="rounded-full border border-[#e5e3de] bg-[#f4f1ea] px-2 py-0.5 text-[11px] font-normal text-[#72706b]"
-                      >
-                        {kw}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
 
             {sourcesExpanded ? (
               <div className="divide-y divide-[#e5e3de] rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] px-3 py-1">
@@ -391,7 +285,7 @@ export function TopicCard({
                   onClick: handleStartEdit,
                 },
                 {
-                  label: isIgnored ? '恢复至今日可写' : '忽略该选题',
+                  label: isIgnored ? '取消忽略' : '忽略该选题',
                   disabled: busy,
                   onClick: handleToggleIgnore,
                 },

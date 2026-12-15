@@ -72,9 +72,8 @@ def isolated_services(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.modules.sources import service as sources
     from app.modules.studio import service as studio
     from app.modules.templates import service as templates
-    from app.modules.topics import service as topics
 
-    for module in (studio, templates, topics):
+    for module in (studio, templates):
         monkeypatch.setattr(module, "get_llm_client", MockLLMClient)
     monkeypatch.setattr(studio, "_BUILTIN_DRAFT_METHODS", (*studio._BUILTIN_DRAFT_METHODS, MockLLMClient.generate_draft))
     monkeypatch.setattr(studio, "_BUILTIN_VARIANT_METHODS", (*studio._BUILTIN_VARIANT_METHODS, MockLLMClient.generate_draft_variants))

@@ -676,6 +676,10 @@ def _ingest_source_fetch_result(
         if ranked:
             db.flush()
             db.execute(delete(HotRank).where(HotRank.source_id == source.id))
+            # A shared RSS material may have a different editorial headline.
+            db.merge(RuntimeKV(key=f"aihot:headlines:{source.id}", value={
+                str(mat.id): item["title"] for mat, item in ranked
+            }))
             for mat, item in ranked:
                 db.add(HotRank(source_id=source.id, material_id=mat.id, rank=item["rank"],
                                source_count=item["source_count"], latest=item["latest"], synced_at=now))

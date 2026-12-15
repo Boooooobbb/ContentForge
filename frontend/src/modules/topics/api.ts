@@ -1,4 +1,4 @@
-import { apiRequest, requestData } from '@/shared/api';
+import { requestData } from '@/shared/api';
 import type {
   Article,
   ArticleListResult,
@@ -45,11 +45,6 @@ export interface HeroSubmitResult {
   title: string;
 
   wasUrl: boolean;
-}
-
-export interface SyncClusterResult {
-  topics: TopicBriefing[];
-  fetchedInserted: number;
 }
 
 export const DEFAULT_TOPIC_STRATEGY_PRESETS: TopicStrategyPreset[] = [
@@ -122,7 +117,7 @@ export const DEFAULT_TOPIC_SCREENING_STRATEGY: TopicScreeningStrategy = {
 export async function listTopics(params?: {
   status?: TopicStatus | 'all';
   date?: string;
-  sortBy?: TopicRecommendationSort;
+  sortBy?: TopicRecommendationSort | 'recent';
   includeContent?: boolean;
   lite?: boolean;
 }): Promise<ApiResult<TopicBriefing[]>> {
@@ -158,24 +153,11 @@ export async function fetchLatestDraft(): Promise<ApiResult<Article | null>> {
   };
 }
 
-export async function clusterTodayTopics(): Promise<ApiResult<TopicBriefing[]>> {
-  return requestData<TopicBriefing[]>(
-    '/topics/cluster', {
-      method: 'POST',
-    },
-  );
-}
-
-export async function syncDueAndCluster(): Promise<SyncClusterResult> {
-  const fetchRes = await apiRequest<{ inserted_count?: number }>('/sources/fetch-due', {
+export function fetchRankedTopics(refresh = false): Promise<ApiResult<TopicBriefing[]>> {
+  return requestData<TopicBriefing[]>('/topics/cluster', {
     method: 'POST',
+    body: JSON.stringify({ refresh }),
   });
-  const fetchedInserted = fetchRes.inserted_count ?? 0;
-  const clusterRes = await clusterTodayTopics();
-  return {
-    topics: clusterRes.data,
-    fetchedInserted,
-  };
 }
 
 export async function createManualTopic(

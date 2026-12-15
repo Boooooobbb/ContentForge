@@ -40,7 +40,7 @@ class TopicStrategyUpdate(BaseModel):
 
 
 class TopicClusterRequest(BaseModel):
-    force_recluster: bool = True
+    refresh: bool = False
 
 
 class ManualTopicCreate(BaseModel):

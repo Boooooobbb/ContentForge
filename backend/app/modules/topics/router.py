@@ -49,12 +49,8 @@ async def cluster_topics(
     db: DbSession,
     payload: TopicClusterRequest | None = Body(default=None),  # noqa: B008
 ) -> dict[str, Any]:
-    """Screen recent materials and cluster them into today's topics."""
-    return ok(
-        await service.cluster_recent_materials(
-            db, force_recluster=payload is None or payload.force_recluster
-        )
-    )
+    """Select AIHOT ranks 1–4, optionally synchronizing the ranking first."""
+    return ok(await service.ranked_topics(db, refresh=bool(payload and payload.refresh)))
 
 
 @router.post("/manual")

@@ -453,7 +453,7 @@ export function formatShortDateTime(iso: string | null | undefined): string {
 
 export function getDeskFilterOptions(): Array<{ value: TopicDeskFilter; label: string }> {
   return [
-    { value: 'writable', label: '今日可写' },
+    { value: 'writable', label: '热点前四' },
     { value: 'starred', label: '已标星' },
     { value: 'drafted', label: '已成稿' },
     { value: 'ignored', label: '已忽略' },
