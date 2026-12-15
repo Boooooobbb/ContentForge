@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.models import BEIJING, HotRank, Material, RuntimeKV, pool_start, utcnow
+from app.core.models import BEIJING, HotRank, Material, ReportImages, RuntimeKV, pool_start, utcnow
 from app.modules.sources.service import (
     compute_title_fingerprint,
     compute_url_hash,
@@ -93,15 +95,46 @@ async def story(db: Session, material_id: int) -> dict[str, Any]:
     return parse_story(body, story_id)
 
 
+def _original_image(attrs: dict[str, str | None]) -> str | None:
+    # AIHOT's display URL expires. Only retain the media URL from its article image tags.
+    src = attrs.get("src") or ""
+    if not src.startswith(("/api/img-proxy?", f"{_BASE}/api/img-proxy?")):
+        return None
+    for dimension in ("width", "height"):
+        size = attrs.get(dimension) or ""
+        if re.fullmatch(r"\d{1,4}", size) and int(size) < 80:
+            return None
+    try:
+        params = parse_qs(urlsplit(src).query, max_num_fields=16)
+        url = params["u"][0]
+        if len(url) > 2048 or re.search(r'[\s<>"\\\x00-\x1f\x7f]', url):
+            return None
+        parts = urlsplit(url)
+        if (
+            parts.scheme != "https" or parts.username is not None or parts.port not in (None, 443)
+            or not validate_outbound_url(url)[0]
+            or parts.path.lower().endswith((".svg", ".ico"))
+        ):
+            return None
+        return url.replace("(", "%28").replace(")", "%29")
+    except (KeyError, ValueError):
+        return None
+
+
 class _ItemParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.summary = ""
         self.original = ""
         self.anchor = ""
+        self.images: dict[str, str] = {}
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
+        if tag == "img" and len(self.images) < 60:
+            url = _original_image(values)
+            if url:
+                self.images.setdefault(url, (values.get("alt") or "").strip()[:180])
         if tag == "meta" and values.get("name") == "description":
             self.summary = (values.get("content") or "").strip()
         if tag == "a":
@@ -119,14 +152,18 @@ class _ItemParser(HTMLParser):
             self.anchor = ""
 
 
-async def brief(key: str) -> dict[str, str]:
+async def brief(key: str) -> dict[str, Any]:
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", key):
         raise HTTPException(400, "无效的报道编号")
     parser = _ItemParser()
     parser.feed(await _read(f"/items/{key}"))
     if not parser.summary:
         raise HTTPException(502, "该报道暂无可核验的摘要，请改选其他报道。")
-    return {"summary": parser.summary[:3000], "original": parser.original}
+    images = [
+        {"id": hashlib.sha256(f"{key}:{url}".encode()).hexdigest(), "url": url, "alt": alt}
+        for url, alt in parser.images.items()
+    ]
+    return {"summary": parser.summary[:3000], "original": parser.original, "images": images}
 
 
 def _published(value: str, now: datetime) -> datetime:
@@ -147,7 +184,7 @@ async def select_reports(db: Session, material_id: int, keys: list[str]) -> list
     selected = [available[key] for key in dict.fromkeys(keys)]
     semaphore = asyncio.Semaphore(4)
 
-    async def load(key: str) -> dict[str, str]:
+    async def load(key: str) -> dict[str, Any]:
         async with semaphore:
             return await brief(key)
 
@@ -155,12 +192,14 @@ async def select_reports(db: Session, material_id: int, keys: list[str]) -> list
     now = utcnow()
     db.scalar(select(Material).where(Material.id == material_id).with_for_update())
     materials = []
-    seen = set()
+    image_sets: dict[str, dict[str, str]] = {}
     for row, info in zip(selected, details, strict=True):
         url = info["original"] or row["url"]
-        if url in seen:
+        links = {img["id"]: img["url"] for img in info["images"]}
+        if url in image_sets:
+            image_sets[url].update(links)
             continue
-        seen.add(url)
+        image_sets[url] = links
         existing = db.scalar(
             select(Material).where(
                 Material.url == url,
@@ -189,6 +228,14 @@ async def select_reports(db: Session, material_id: int, keys: list[str]) -> list
         db.add(mat)
         materials.append(mat)
     db.flush()
+    for mat in materials:
+        images = image_sets[mat.url]
+        saved = db.get(ReportImages, mat.id)
+        if saved:
+            saved.images = images
+            saved.report_url = mat.url
+        elif images:
+            db.add(ReportImages(material_id=mat.id, report_url=mat.url, images=images))
     result = [serialize_material(mat) for mat in materials]
     db.commit()
     return result

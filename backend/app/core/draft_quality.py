@@ -279,6 +279,8 @@ def evaluate_draft_quality(
     clean_outline = [str(item).strip() for item in (outline or []) if str(item).strip()]
     raw_markdown = str(content_markdown or "")
     body = _strip_trace_footer(raw_markdown)
+    # Image URLs and credits are not prose and should not change length or citation scores.
+    body = "\n".join(line for line in body.split("\n") if not _IMAGE_LINE_RE.match(line.strip()))
     scrubbed_count = max(0, int(forbidden_hits_scrubbed or 0))
     viewpoint = str(personal_viewpoint or "").strip()
 

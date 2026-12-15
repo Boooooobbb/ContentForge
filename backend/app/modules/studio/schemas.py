@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -11,6 +11,9 @@ from app.core.responses import ArticleStatus
 
 class WritingOptions(BaseModel):
     memory_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    report_image_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] = Field(
+        default_factory=list, max_length=12
+    )
 
 
 class StudioGenerateRequest(WritingOptions):

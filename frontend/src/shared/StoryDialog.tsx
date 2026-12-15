@@ -34,23 +34,100 @@ interface Props {
 const link = 'text-xs font-medium text-teal-800 hover:underline disabled:opacity-50';
 const message = (e: unknown) => e instanceof Error ? e.message : '暂时无法加载，请重试';
 
-function Preview({ id }: { id: string }) {
-  const [data, setData] = useState<{ summary: string; original: string }>();
+interface ReportImage {
+  id: string;
+  url: string;
+  alt: string;
+}
+
+interface ReportBrief {
+  summary: string;
+  original: string;
+  images: ReportImage[];
+}
+
+export interface ImagePick {
+  reportKey: string;
+  id: string;
+  url: string;
+}
+
+interface Picker {
+  selected: ImagePick[];
+  toggle: (pick: ImagePick) => void;
+  disabled: boolean;
+}
+
+function ImageChoice({ image, index, reportKey, picker }: {
+  image: ReportImage;
+  index: number;
+  reportKey: string;
+  picker: Picker;
+}) {
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const match = picker.selected.find(p => p.url === image.url);
+  const checked = match?.id === image.id;
+  const label = match && !checked ? '其他报道已选' : failed ? '加载失败' : '图 ' + index;
+  return (
+    <div className="min-w-0">
+      <label className={'relative block cursor-pointer overflow-hidden rounded-lg border-2 bg-white ' +
+        (checked ? 'border-[#016a71]' : 'border-stone-200 hover:border-teal-600')}>
+        <input type="checkbox" className="absolute left-1.5 top-1.5 size-4 accent-teal-700"
+          checked={checked} aria-label={'插入报道图片 ' + index + ' ' + image.alt}
+          disabled={picker.disabled || (!checked && (!loaded || !!match || picker.selected.length >= 12))}
+          onChange={() => picker.toggle({ reportKey, id: image.id, url: image.url })} />
+        <img className="h-24 w-full object-contain" src={image.url} loading="lazy"
+          referrerPolicy="no-referrer" alt={image.alt || '报道图片 ' + index}
+          onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
+      </label>
+      <div className="mt-1 flex justify-between gap-1 text-[11px] text-stone-500">
+        <span>{label}</span>
+        <a href={image.url} target="_blank" rel="noreferrer" className={link}>原图 ↗</a>
+      </div>
+    </div>
+  );
+}
+
+function Preview({ id, open, picker }: { id: string; open: boolean; picker?: Picker }) {
+  const [data, setData] = useState<ReportBrief>();
   const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    apiRequest<{ summary: string; original: string }>('/sources/reports/' + id, {
+    apiRequest<ReportBrief>('/sources/reports/' + id, {
       signal: controller.signal,
-    }).then(setData).catch(e => setError(message(e)));
+    }).then(setData).catch(e => {
+      if (!controller.signal.aborted) setError(message(e));
+    });
     return () => controller.abort();
-  }, [id]);
+  }, [id, attempt]);
+  if (!data) return (
+    <p role="status" className="mt-2 text-xs text-stone-500">
+      {error || (picker ? '正在读取报道图片…' : '读取摘要中…')}
+      {error && <button className={link} onClick={() => { setError(''); setAttempt(n => n + 1); }}>重试</button>}
+    </p>
+  );
+  const images = data.images ?? [];
   return (
-    <div className="mt-2 rounded-lg bg-stone-50 p-3 text-sm leading-6 text-stone-600">
-      {data ? <>
-        <p>AIHOT 摘要 · {data.summary}</p>
-        {data.original && <a className={link} href={data.original} target="_blank" rel="noreferrer">打开媒体原文 ↗</a>}
-      </> : error || '读取摘要中…'}
-    </div>
+    <>
+      {open && (
+        <div className="mt-2 rounded-lg bg-stone-50 p-3 text-sm leading-6 text-stone-600">
+          <p>AIHOT 摘要 · {data.summary}</p>
+          {data.original && <a className={link} href={data.original} target="_blank" rel="noreferrer">打开媒体原文 ↗</a>}
+        </div>
+      )}
+      {picker && (images.length ? (
+        <fieldset className="mt-3">
+          <legend className="mb-1.5 text-xs font-medium text-stone-600">勾选图片插入初稿 · 共 {images.length} 张</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {images.map((image, i) => (
+              <ImageChoice key={image.id} image={image} index={i + 1} reportKey={id} picker={picker} />
+            ))}
+          </div>
+        </fieldset>
+      ) : <p className="mt-2 text-xs text-stone-500">该报道暂无可用原图</p>)}
+    </>
   );
 }
 
@@ -112,13 +189,13 @@ function Timeline({ id, topicId, close }: Omit<Props, 'material'> & { id: number
   );
 }
 
-function ReportDetails({ id }: { id: string }) {
+function ReportDetails({ id, picker }: { id: string; picker?: Picker }) {
   const [open, setOpen] = useState(false);
   return <>
     <button className={link} aria-expanded={open} onClick={() => setOpen(!open)}>
       {open ? '收起摘要' : '查看摘要与原文'}
     </button>
-    {open && <Preview id={id} />}
+    {(open || picker) && <Preview id={id} open={open} picker={picker} />}
   </>;
 }
 
@@ -131,11 +208,12 @@ export function StoryButton({ material, ...props }: Props) {
   </>;
 }
 
-export function ReportList({ reports, keys, setKeys, pending }: {
+export function ReportList({ reports, keys, setKeys, pending, picker }: {
   reports: Story['reports'];
   keys: string[];
-  setKeys: React.Dispatch<React.SetStateAction<string[]>>;
+  setKeys: (keys: string[]) => void;
   pending: boolean;
+  picker?: Picker;
 }) {
   return (
     <ol className="ml-2 border-l border-stone-200">
@@ -145,7 +223,7 @@ export function ReportList({ reports, keys, setKeys, pending }: {
           <label className="block cursor-pointer">
             <input type="checkbox" checked={checked} disabled={pending || (!checked && keys.length >= 8)}
               className="absolute -left-2 top-4 size-4 accent-teal-700"
-              onChange={() => setKeys(old => checked ? old.filter(k => k !== r.key) : [...old, r.key])}/>
+              onChange={() => setKeys(checked ? keys.filter(k => k !== r.key) : [...keys, r.key])}/>
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
               <strong className="break-words text-stone-700">{r.source}</strong>
               {r.primary && <span className="rounded bg-teal-50 px-1.5 py-0.5 text-teal-800">一手发布</span>}
@@ -154,7 +232,7 @@ export function ReportList({ reports, keys, setKeys, pending }: {
             <span className="my-1 block break-words text-sm font-medium leading-5 text-stone-800">{r.title}</span>
           </label>
           <a className={link + ' float-right'} href={r.url} target="_blank" rel="noreferrer">AIHOT 报道 ↗</a>
-          <ReportDetails id={r.key} />
+          <ReportDetails id={r.key} picker={checked ? picker : undefined} />
         </li>;
       })}
     </ol>

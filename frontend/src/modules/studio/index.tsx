@@ -459,7 +459,7 @@ export function StudioPage() {
   );
 
 
-  const charCount = draftMarkdown.replace(/\s+/g, '').length;
+  const charCount = draftMarkdown.replace(/^!\[[^\]\n]*\]\(\S+\)$/gm, '').replace(/\s+/g, '').length;
 
   const setFocusMode = (nextFocus: boolean) => {
     const nextParams = new URLSearchParams(searchParams);
@@ -536,6 +536,7 @@ export function StudioPage() {
   const citedIds = article?.citations.flatMap(c => c.material_id == null ? [] : [c.material_id]) ?? [];
   const selectedCount = eventId ? timeline.keys.length || citedIds.length : selectedMaterialIds.length;
   const availableCount = eventId ? timeline.story?.reports.length ?? 0 : availableMaterials.length;
+  const reportImageIds = timeline.images.map(image => image.id);
   const resolveMaterialIds = async () => {
     if (!eventId) return selectedMaterialIds;
     if (!timeline.keys.length) return citedIds;
@@ -585,6 +586,7 @@ export function StudioPage() {
     try {
       const inputs = {
         material_ids: await resolveMaterialIds(),
+        report_image_ids: reportImageIds,
         template_id: selectedTemplateId,
         personal_viewpoint: personalViewpoint.trim(),
         length_preset: lengthPreset,
@@ -604,7 +606,8 @@ export function StudioPage() {
       setMobilePane('center');
       setFeedback({
         variant: 'success',
-        message: `已生成 ${res.data.draft_variants?.length || 1} 套初稿方案（v${res.data.generation_count}），当前方案关联 ${res.data.citations.length} 条可核验出处。`,
+        message: `已生成 ${res.data.draft_variants?.length || 1} 套初稿方案（v${res.data.generation_count}），当前方案关联 ${res.data.citations.length} 条可核验出处。` +
+          (reportImageIds.length ? `每套已插入 ${reportImageIds.length} 张报道原图。` : ''),
       });
     } catch (err) {
       if (!isCurrentMutation()) return;
@@ -636,6 +639,7 @@ export function StudioPage() {
           personal_viewpoint: personalViewpoint.trim(),
           instruction,
           material_ids: await resolveMaterialIds(),
+          report_image_ids: reportImageIds,
           length_preset: lengthPreset,
           style_preset: stylePreset,
           memory_id: useMemory ? memoryId : undefined,
@@ -1523,7 +1527,7 @@ export function StudioPage() {
                     <div className="flex items-center justify-between text-[12px] font-normal text-[#72706b]">
                       <span>已选素材</span>
                       <span className="font-medium tabular-nums text-[#27251e]">
-                        {eventId ? `${selectedCount} 篇报道` : `${selectedCount} / ${availableCount} 条`}
+                        {eventId ? `${selectedCount} 篇报道 · ${reportImageIds.length} 张原图` : `${selectedCount} / ${availableCount} 条`}
                       </span>
                     </div>
                     <Button

@@ -25,6 +25,7 @@ export interface GenerateImagePayload {
 export interface GenerateDraftPayload {
   topic_id: number;
   material_ids: number[];
+  report_image_ids?: string[];
   template_id: number;
   personal_viewpoint: string;
   length_preset?: WritingLengthPreset;
@@ -33,6 +34,7 @@ export interface GenerateDraftPayload {
 }
 
 export interface RegenerateArticlePayload {
+  report_image_ids?: string[];
   template_id?: number;
   personal_viewpoint?: string;
   instruction?: string;

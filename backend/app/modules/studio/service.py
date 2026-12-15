@@ -41,6 +41,7 @@ from app.core.models import (
 )
 from app.core.prompts import PROMPT_PRESETS_META
 from app.core.responses import ArticleStatus, TemplateStatus, TopicStatus
+from app.modules.studio.report_images import insert_images, selected_images
 from app.modules.studio.schemas import (
     StudioAnnotationApplyAllRequest,
     StudioAnnotationApplyRequest,
@@ -446,6 +447,7 @@ async def _generate_variants(
     *,
     topic: dict[str, Any],
     materials: list[Material],
+    images: list[tuple[Material, str]],
     template: dict[str, Any],
     personal_viewpoint: str,
     instruction: str | None = None,
@@ -520,6 +522,9 @@ async def _generate_variants(
             report if isinstance(report, dict) else _quality_report(
                 variant, template, personal_viewpoint, length_preset
             )
+        )
+        variant["content_markdown"] = insert_images(
+            variant["content_markdown"], variant["citations"], images
         )
         variants.append(variant)
     return variants
@@ -707,6 +712,7 @@ async def generate_article_draft(
     variants = await _generate_variants(
         topic=topic_dict,
         materials=materials,
+        images=selected_images(db, materials, payload.report_image_ids),
         template=writing_memory.writing_template(
             db, payload.memory_id, template, _serialize_template(template)
         ),
@@ -818,6 +824,7 @@ async def regenerate_article_draft(
     variants = await _generate_variants(
         topic=topic_dict,
         materials=materials,
+        images=selected_images(db, materials, payload.report_image_ids),
         template=writing_memory.writing_template(
             db, payload.memory_id, template, _serialize_template(template)
         ),

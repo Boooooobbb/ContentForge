@@ -81,6 +81,18 @@ class Material(Base):
     )
 
 
+class ReportImages(Base):
+    """Original image links from the most recent AIHOT report selection."""
+
+    __tablename__ = "aihot_report_images"
+
+    material_id: Mapped[int] = mapped_column(
+        ForeignKey("materials.id", ondelete="CASCADE"), primary_key=True
+    )
+    report_url: Mapped[str] = mapped_column(String(1000))
+    images: Mapped[dict[str, str]] = mapped_column(JSON)
+
+
 class HotRank(Base):
     """Current AIHOT snapshot, independent of the original material source."""
 

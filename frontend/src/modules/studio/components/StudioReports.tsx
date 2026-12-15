@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/shared/api';
 import { invalidateCache } from '@/shared/cache';
-import { ReportList, type Story } from '@/shared/StoryDialog';
+import { ReportList, type ImagePick, type Story } from '@/shared/StoryDialog';
 import type { CitationItem, Material, TopicBriefing } from '@/shared/types';
 
 export function getStudioEventId(topic: TopicBriefing | null) {
@@ -20,7 +20,8 @@ function reportsBySource(reports: Story['reports'], keys: string[]) {
 }
 
 export function useStudioReports(id: number | undefined, initialKeys?: string[]) {
-  const [keys, setKeys] = useState<string[]>(initialKeys ?? []);
+  const [keys, updateKeys] = useState<string[]>(initialKeys ?? []);
+  const [images, setImages] = useState<ImagePick[]>([]);
   const [story, setStory] = useState<Story>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -29,9 +30,21 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
 
   if (id !== eventId) {
     setEventId(id);
-    setKeys(initialKeys ?? []);
+    updateKeys(initialKeys ?? []);
+    setImages([]);
     setStory(undefined);
     setError('');
+  }
+
+  function setKeys(next: string[]) {
+    updateKeys(next);
+    setImages(prev => prev.filter(item => next.includes(item.reportKey)));
+  }
+
+  function toggleImage(pick: ImagePick) {
+    setImages(prev => prev.some(item => item.id === pick.id)
+      ? prev.filter(item => item.id !== pick.id)
+      : [...prev, pick]);
   }
 
   useEffect(() => {
@@ -63,7 +76,7 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
     return reports.map(r => r.id);
   }
 
-  return { story, keys, setKeys, error, retry, resolve };
+  return { story, keys, setKeys, images, toggleImage, clearImages: () => setImages([]), error, retry, resolve };
 }
 
 export function StudioReports({ timeline, citations, disabled, active, token }: {
@@ -73,7 +86,7 @@ export function StudioReports({ timeline, citations, disabled, active, token }: 
   active: number | null;
   token: number;
 }) {
-  const { story, keys, setKeys, error, retry } = timeline;
+  const { story, keys, setKeys, images, toggleImage, clearImages, error, retry } = timeline;
   const [showAll, setShowAll] = useState(false);
   const reports = story?.reports ?? [];
   const bySource = reportsBySource(reports, keys);
@@ -107,6 +120,13 @@ export function StudioReports({ timeline, citations, disabled, active, token }: 
                 </button>
               )}
             </div>
+            <div className="flex items-center justify-between gap-1">
+              {keys.length ? (
+                <span aria-live="polite">随初稿插入 {images.length} / 12 张原图</span>
+              ) : <span className="text-stone-500">勾选报道后可挑选原图</span>}
+              {!!images.length && <button className="text-teal-800 hover:underline" disabled={disabled} onClick={clearImages}>清空选图</button>}
+            </div>
+            {!!images.length && <p className="text-[11px] text-stone-500">使用媒体外链，发布前请核对图片及使用授权。</p>}
           </>
         )}
         {missing && <button disabled={disabled} className="text-red-700" onClick={() => setKeys([])}>所选报道已变化，点击清空重选</button>}
@@ -125,7 +145,8 @@ export function StudioReports({ timeline, citations, disabled, active, token }: 
         </div>
       )}
       {story ? (
-        <ReportList reports={showAll ? reports : bySource} keys={keys} setKeys={setKeys} pending={disabled} />
+        <ReportList reports={showAll ? reports : bySource} keys={keys} setKeys={setKeys} pending={disabled}
+          picker={{ selected: images, toggle: toggleImage, disabled }} />
       ) : (
         <p role="status" className="py-4 leading-5">{error || '正在读取 AIHOT 事件报道…'}</p>
       )}
