@@ -90,6 +90,41 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
 
 
+def _clear_confirmed_article_batch() -> None:
+    """One production data migration for the verified batch, never future drafts."""
+    import hashlib
+    import json
+    import os
+
+    from sqlalchemy import delete, select
+
+    from app.core.models import Article, DraftSnapshot, FinalSnapshot, RuntimeKV
+
+    if os.getenv("VERCEL_ENV") != "production" or engine.dialect.name != "postgresql":
+        return
+
+    with SessionLocal.begin() as db:
+        ids = list(range(1, 28))
+        rows = db.execute(
+            select(Article.id, Article.created_at, Article.updated_at)
+            .where(Article.id.in_(ids))
+            .order_by(Article.id)
+            .with_for_update()
+        )
+        batch = [(i, created.isoformat(), updated.isoformat()) for i, created, updated in rows]
+        digest = hashlib.sha256(json.dumps(batch).encode()).hexdigest()
+        if digest != "da8301eea6c99a90640e40e89fd5b222d25d31fb9d0111948e4177056e427d6c":
+            return
+
+        keys = [f"studio_{kind}:{i}" for i in ids for kind in ("variants", "images", "annotations")]
+        db.execute(delete(RuntimeKV).where(RuntimeKV.key.in_(keys)))
+        for model in (DraftSnapshot, FinalSnapshot):
+            db.execute(delete(model).where(model.article_id.in_(ids)))
+        deleted = db.execute(delete(Article).where(Article.id.in_(ids)))
+        if deleted.rowcount != len(ids):
+            raise RuntimeError("Unexpected number of articles, rolling back")
+
+
 def ensure_initialized() -> None:
     """Idempotently initialize schema and initial seed data once per process."""
     global _initialized
@@ -112,6 +147,7 @@ def ensure_initialized() -> None:
                 ensure_builtin_preset_templates(db)
             except IntegrityError:
                 db.rollback()
+        _clear_confirmed_article_batch()
         _initialized = True
 
 
