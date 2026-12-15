@@ -3,19 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Generic, TypeVar
-
-from pydantic import BaseModel
-
-T = TypeVar("T")
-
-
-class ApiResponse(BaseModel, Generic[T]):
-    """Standard ContentForge JSON response envelope."""
-
-    code: int = 0
-    message: str = "ok"
-    data: T
+from typing import Any
 
 
 def ok(data: Any, message: str = "ok") -> dict[str, Any]:

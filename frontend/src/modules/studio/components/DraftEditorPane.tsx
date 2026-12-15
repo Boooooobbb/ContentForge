@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { X } from 'lucide-react';
+import { Check, Loader2, Undo2, X } from 'lucide-react';
 import { Badge, Button, EmptyState, PillChip } from '@/shared/components/ui';
 import {
   TEMPLATE_CATEGORY_LABELS,
@@ -97,7 +97,8 @@ interface DraftEditorPaneProps {
   onAnnotationClick: (annotation: ArticleAnnotation) => void;
   onTitleChange: (next: string) => void;
   checkedReports: Story['reports'];
-  onSave: () => Promise<boolean>;
+  onImageChange: (next: string) => Promise<boolean>;
+  isSaving: boolean;
   onMarkdownChange: (next: string) => void;
   onCursorChange?: (cursorPos: number) => void;
   onCitationClick: (refIndex: number) => void;
@@ -127,7 +128,8 @@ export function DraftEditorPane({
   onAnnotationClick,
   onTitleChange,
   checkedReports,
-  onSave,
+  onImageChange,
+  isSaving,
   onMarkdownChange,
   onCursorChange,
   onCitationClick,
@@ -138,7 +140,7 @@ export function DraftEditorPane({
   );
   const [selectedExcerpt, setSelectedExcerpt] = useState<SelectedExcerpt | null>(null);
   const [picker, setPicker] = useState<{ offset: number; image?: PreviewImage } | null>(null);
-  const [imageEdit, setImageEdit] = useState<{ before: string; after: string; message: string } | null>(null);
+  const [imageEdit, setImageEdit] = useState<{ before?: string; after: string } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const selectingPreview = useRef(false);
@@ -244,11 +246,11 @@ export function DraftEditorPane({
     setViewMode(mode);
   };
 
-  function editImage(next: string, message: string) {
+  function editImage(next: string, undo = false) {
     if (actionsDisabled || next === draftMarkdown) return;
     clearSelection();
-    setImageEdit({ before: draftMarkdown, after: next, message });
-    onMarkdownChange(next);
+    setImageEdit({ before: undo ? undefined : draftMarkdown, after: next });
+    void onImageChange(next);
   }
 
   function chooseImage(url: string) {
@@ -257,10 +259,10 @@ export function DraftEditorPane({
     setPicker(null);
     const snippet = '![](' + url + ')';
     if (!image) {
-      editImage(insertImage(draftMarkdown, offset, snippet), '已插入图片');
+      editImage(insertImage(draftMarkdown, offset, snippet));
     } else if (draftMarkdown.slice(offset, offset + image.text.length) === image.text) {
       const next = draftMarkdown.slice(0, offset) + snippet + draftMarkdown.slice(offset + image.text.length);
-      editImage(next, '已替换图片');
+      editImage(next);
     }
   }
 
@@ -268,9 +270,9 @@ export function DraftEditorPane({
     disabled: actionsDisabled,
     insert: (offset: number) => setPicker({ offset }),
     replace: (image: PreviewImage) => setPicker({ image, offset: image.offset }),
-    remove: (image: PreviewImage) => editImage(removeOrMoveImage(draftMarkdown, image), '已删除图片'),
+    remove: (image: PreviewImage) => editImage(removeOrMoveImage(draftMarkdown, image)),
     move: (image: PreviewImage, offset: number) =>
-      editImage(removeOrMoveImage(draftMarkdown, image, offset), '已移动图片'),
+      editImage(removeOrMoveImage(draftMarkdown, image, offset)),
   };
 
   const handleMarkdownChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -343,6 +345,22 @@ export function DraftEditorPane({
     );
   }
 
+  const preview = (
+    <div ref={previewRef} onPointerDown={event => { selectingPreview.current = event.pointerType === 'mouse'; }}>
+      <MarkdownPreview
+        imageActions={imageActions}
+        markdown={draftMarkdown}
+        citations={article.citations}
+        activeRefIndex={activeRefIndex}
+        onCitationClick={onCitationClick}
+        annotations={annotations}
+        activeAnnotationId={activeAnnotationId}
+        onAnnotationClick={onAnnotationClick}
+        seamless
+      />
+    </div>
+  );
+
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[#fdfbfa]">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] px-4 py-2 sm:px-6">
@@ -387,6 +405,24 @@ export function DraftEditorPane({
           >
             预览
           </button>
+          {imageEdit?.after === draftMarkdown && (
+            <div className="ml-1 flex items-center gap-1 border-l border-stone-300 pl-1 text-xs text-teal-700">
+              <span role="status">
+                {isSaving ? <Loader2 size={14} aria-label="保存中" className="animate-spin" />
+                  : draftMarkdown === article.content_markdown
+                    ? <Check size={15} aria-label="图片已自动保存" />
+                    : <button type="button" disabled={actionsDisabled} className="text-red-700 underline"
+                        onClick={() => void onImageChange(draftMarkdown)}>重试保存</button>}
+              </span>
+              {imageEdit.before !== undefined && (
+                <button type="button" disabled={actionsDisabled} aria-label="撤销图片操作" title="撤销图片操作"
+                  className="rounded p-1 hover:bg-white disabled:opacity-50"
+                  onClick={() => editImage(imageEdit.before!, true)}>
+                  <Undo2 size={15} />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {variants.length > 0 && (
@@ -406,18 +442,6 @@ export function DraftEditorPane({
           current={picker.image?.url} markdown={draftMarkdown}
           onChoose={chooseImage} onClose={() => setPicker(null)} />
       )}
-      {imageEdit && imageEdit.after === draftMarkdown && draftMarkdown !== article.content_markdown && (
-        <div role="status" className="flex shrink-0 items-center gap-3 border-b border-teal-100 bg-teal-50 px-4 py-2 text-xs text-teal-900">
-          <span className="flex-1">{imageEdit.message}，尚未保存</span>
-          <button type="button" disabled={actionsDisabled} className="px-1 py-1.5 underline" onClick={() => {
-            onMarkdownChange(imageEdit.before);
-            setImageEdit(null);
-          }}>撤销</button>
-          <button type="button" disabled={actionsDisabled} className="rounded-lg bg-[#016a71] px-3 py-1.5 text-white disabled:opacity-50"
-            onClick={() => void onSave()}>保存稿件</button>
-        </div>
-      )}
-
       {selection && (
         <form
           ref={barRef}
@@ -551,19 +575,7 @@ export function DraftEditorPane({
               <div className="mb-3 text-[11px] font-normal text-[#92918b]">
                 实时阅读预览
               </div>
-              <div ref={previewRef} onPointerDown={(event) => { selectingPreview.current = event.pointerType === 'mouse'; }}>
-                <MarkdownPreview
-                  imageActions={imageActions}
-                  markdown={draftMarkdown}
-                  citations={article.citations}
-                  activeRefIndex={activeRefIndex}
-                  onCitationClick={onCitationClick}
-                  annotations={annotations}
-                  activeAnnotationId={activeAnnotationId}
-                  onAnnotationClick={onAnnotationClick}
-                  seamless
-                />
-              </div>
+              {preview}
             </div>
           </div>
         </div>
@@ -576,22 +588,12 @@ export function DraftEditorPane({
               focusMode ? 'max-w-[820px] sm:py-2' : 'max-w-[740px]'
             }`}
           >
-            <h1 className="border-b border-[#e5e3de] pb-3.5 text-[22px] font-medium leading-[1.35] text-[#27251e]">
-              {draftTitle || article.title}
-            </h1>
-            <div ref={previewRef} onPointerDown={(event) => { selectingPreview.current = event.pointerType === 'mouse'; }} className="pt-5">
-              <MarkdownPreview
-                imageActions={imageActions}
-                markdown={draftMarkdown}
-                citations={article.citations}
-                activeRefIndex={activeRefIndex}
-                onCitationClick={onCitationClick}
-                annotations={annotations}
-                activeAnnotationId={activeAnnotationId}
-                onAnnotationClick={onAnnotationClick}
-                seamless
-              />
-            </div>
+            {draftMarkdown.split('\n', 1)[0].trim() !== '# ' + (draftTitle || article.title) && (
+              <h1 className="border-b border-[#e5e3de] pb-3.5 text-[22px] font-medium leading-[1.35] text-[#27251e]">
+                {draftTitle || article.title}
+              </h1>
+            )}
+            <div className="pt-5">{preview}</div>
           </div>
         </div>
       )}

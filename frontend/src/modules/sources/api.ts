@@ -22,8 +22,6 @@ import type {
   TestFeedResult,
 } from './types';
 
-export type ManualMaterialResponse = EnhancedManualMaterialResult;
-
 export interface ApiResult<T> {
   data: T;
 }

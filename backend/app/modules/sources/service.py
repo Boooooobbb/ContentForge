@@ -227,7 +227,7 @@ def serialize_material(
     }
 
 
-def _serialize_material_row(row: Any) -> dict[str, Any]:
+def serialize_material_row(row: Any) -> dict[str, Any]:
     return {
         "id": int(row.id),
         "source_id": row.source_id,
@@ -1158,7 +1158,7 @@ def list_materials(
             .limit(limit)
         )
         proj_rows = list(db.execute(proj_stmt).all())
-        return [_with_rank(_serialize_material_row(row), ranks) for row in proj_rows]
+        return [_with_rank(serialize_material_row(row), ranks) for row in proj_rows]
 
     stmt = select(Material)
     if hot_only:

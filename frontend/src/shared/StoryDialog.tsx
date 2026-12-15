@@ -246,17 +246,28 @@ export function StoryButton({ material, ...props }: Props) {
   </>;
 }
 
-export function SelectReports({ reports, keys, setKeys, disabled }: {
+export function SelectReports({ reports, keys, setKeys, disabled, compactLabel }: {
   reports: Story['reports'];
   keys: string[];
   setKeys: (next: string[]) => void;
   disabled: boolean;
+  compactLabel?: string;
 }) {
-  const all = reports.every(report => keys.includes(report.key));
-  return <button type="button" className={link} disabled={disabled || !reports.length}
-    onClick={() => setKeys(all ? [] : reports.map(report => report.key))}>
-    {all ? '取消全选' : '全选'}
-  </button>;
+  const all = reports.length > 0 && reports.every(report => keys.includes(report.key));
+  const label = all ? '取消全选' : '全选';
+  const toggle = () => setKeys(all ? [] : reports.map(report => report.key));
+  if (compactLabel) return (
+    <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap py-1 text-stone-700" title={label}>
+      <input type="checkbox" className="size-4 cursor-pointer accent-teal-700" aria-label={label}
+        checked={all} disabled={disabled || !reports.length} onChange={toggle}
+        ref={el => { if (el) el.indeterminate = !all && keys.length > 0; }} />
+      <span className="font-medium">{compactLabel}</span>
+      <span aria-live="polite" className="tabular-nums text-stone-500">
+        <span className="sr-only">已选</span>{keys.length} / {reports.length}
+      </span>
+    </label>
+  );
+  return <button type="button" className={link} disabled={disabled || !reports.length} onClick={toggle}>{label}</button>;
 }
 
 export function ReportList({ reports, keys, setKeys, pending, picker }: {

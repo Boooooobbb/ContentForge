@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -53,6 +54,7 @@ class StudioRegenerateRequest(WritingOptions):
 class StudioArticleSaveRequest(BaseModel):
     """Save manual refinements and status transitions in the Studio editor."""
 
+    expected_updated_at: datetime | None = Field(default=None, exclude=True)
     title: str | None = Field(default=None, min_length=1, max_length=300)
     title_options: list[str] | None = None
     outline: list[str] | None = None
@@ -72,6 +74,7 @@ class StudioArticleSaveRequest(BaseModel):
 
 
 class StudioSelectVariantRequest(BaseModel):
+    expected_updated_at: datetime | None = None
     variant_id: str = Field(min_length=1, max_length=64)
     current_title: str | None = None
     current_title_options: list[str] | None = None

@@ -41,6 +41,7 @@ from app.core.models import (
 )
 from app.core.prompts import PROMPT_PRESETS_META
 from app.core.responses import ArticleStatus, TemplateStatus, TopicStatus
+from app.modules.sources.service import serialize_material, serialize_material_row
 from app.modules.studio.report_images import ReportImage, insert_images, selected_images
 from app.modules.studio.schemas import (
     StudioAnnotationApplyAllRequest,
@@ -203,49 +204,6 @@ def _refresh_variant_quality(
     )
 
 
-def _serialize_material(
-    material: Material,
-    *,
-    include_content: bool = True,
-    content_length: int | None = None,
-) -> dict[str, Any]:
-    raw_content = material.content if include_content else ""
-    measured_len = (
-        int(content_length) if content_length is not None else len(material.content or "")
-    )
-    return {
-        "id": material.id,
-        "source_id": material.source_id,
-        "title": material.title,
-        "url": material.url,
-        "summary": material.summary,
-        "content": raw_content,
-        "content_length": measured_len,
-        "source_name": material.source_name,
-        "tags": list(material.tags or []),
-        "published_at": material.published_at.isoformat() if material.published_at else None,
-        "fetched_at": material.fetched_at.isoformat() if material.fetched_at else None,
-        "is_manual": material.is_manual,
-    }
-
-
-def _serialize_recent_material_row(row: Any) -> dict[str, Any]:
-    return {
-        "id": int(row.id),
-        "source_id": row.source_id,
-        "title": row.title,
-        "url": row.url,
-        "summary": row.summary,
-        "content": "",
-        "content_length": int(row.content_length or 0),
-        "source_name": row.source_name,
-        "tags": list(row.tags or []),
-        "published_at": row.published_at.isoformat() if row.published_at else None,
-        "fetched_at": row.fetched_at.isoformat() if row.fetched_at else None,
-        "is_manual": bool(row.is_manual),
-    }
-
-
 def _serialize_template(template: Template) -> dict[str, Any]:
     raw_hook = template.opening_hook if isinstance(template.opening_hook, dict) else {}
     return {
@@ -320,7 +278,7 @@ def _serialize_topic(
         "is_manual": topic.is_manual,
         "merged_from_ids": list(topic.merged_from_ids or []),
         "briefing_date": topic.briefing_date,
-        "materials": [_serialize_material(m) for m in linked_materials],
+        "materials": [serialize_material(m) for m in linked_materials],
         "created_at": topic.created_at.isoformat() if topic.created_at else None,
         "updated_at": topic.updated_at.isoformat() if topic.updated_at else None,
     }
@@ -614,7 +572,7 @@ def get_studio_context(
     for mat in [*linked_materials, *cited_materials]:
         if mat.id not in seen_mat_ids:
             seen_mat_ids.add(mat.id)
-            serialized_materials.append(_serialize_material(mat, include_content=True))
+            serialized_materials.append(serialize_material(mat, include_content=True))
 
     if include_recent_content:
         recent_materials = list(
@@ -628,7 +586,7 @@ def get_studio_context(
         for mat in recent_materials:
             if mat.id not in seen_mat_ids:
                 seen_mat_ids.add(mat.id)
-                serialized_materials.append(_serialize_material(mat, include_content=True))
+                serialized_materials.append(serialize_material(mat, include_content=True))
     else:
         recent_rows = list(
             db.execute(
@@ -654,7 +612,7 @@ def get_studio_context(
             rid = int(row.id)
             if rid not in seen_mat_ids:
                 seen_mat_ids.add(rid)
-                serialized_materials.append(_serialize_recent_material_row(row))
+                serialized_materials.append(serialize_material_row(row))
 
     if cited_materials:
         selected_material_ids = [m.id for m in cited_materials]
@@ -883,7 +841,7 @@ def save_article_edits(
     article_id: int,
     payload: StudioArticleSaveRequest,
 ) -> dict[str, Any]:
-    article = _lock_article(db, article_id)
+    article = _lock_article(db, article_id, payload.expected_updated_at)
     updates = payload.model_dump(exclude_none=True, mode="json")
     for field, value in updates.items():
         setattr(article, field, value)
@@ -906,7 +864,7 @@ def save_article_edits(
 def select_article_variant(
     db: Session, article_id: int, payload: StudioSelectVariantRequest
 ) -> dict[str, Any]:
-    article = _lock_article(db, article_id)
+    article = _lock_article(db, article_id, payload.expected_updated_at)
     state = _read_studio_state(db, _variants_key(article_id))
     variants = _state_items(state)
     target = _find_variant(variants, payload.variant_id)

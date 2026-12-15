@@ -6,13 +6,9 @@ import type {
   ManualTopicPayload,
   Template,
   TopicBriefing,
-  TopicScreeningStrategy,
   TopicStatus,
-  TopicStrategyPreset,
-  TopicStrategyState,
 } from '@/shared/types';
 import {
-  DEFAULT_BALANCED_WEIGHTS,
   detectUrlInInput,
   extractIdeaTitle,
   type TopicRecommendationSort,
@@ -46,73 +42,6 @@ export interface HeroSubmitResult {
 
   wasUrl: boolean;
 }
-
-export const DEFAULT_TOPIC_STRATEGY_PRESETS: TopicStrategyPreset[] = [
-  {
-    id: 'balanced',
-    label: '均衡日更',
-    description: '兼顾热点传播、时效窗口、账号契合与增量新颖度，适合稳定的每日更新节奏。',
-    weights: {
-      heat: 0.22,
-      timeliness: 0.2,
-      relevance: 0.22,
-      depth: 0.14,
-      novelty: 0.14,
-      track_record: 0.08,
-    },
-  },
-  {
-    id: 'breaking',
-    label: '热点抢发',
-    description: '放大时效衰减与全网讨论权重，优先捕捉突发新闻与 18 小时窗口内的快评机会。',
-    weights: {
-      heat: 0.26,
-      timeliness: 0.34,
-      relevance: 0.16,
-      depth: 0.08,
-      novelty: 0.12,
-      track_record: 0.04,
-    },
-  },
-  {
-    id: 'deep',
-    label: '深度原创',
-    description: '重仓素材扎实度、账号契合与增量新颖度，降低短时效扰动，适合高收藏深度拆解。',
-    weights: {
-      heat: 0.16,
-      timeliness: 0.1,
-      relevance: 0.24,
-      depth: 0.28,
-      novelty: 0.14,
-      track_record: 0.08,
-    },
-  },
-  {
-    id: 'practical',
-    label: '工具实操',
-    description: '聚焦强契合、实证丰富且历史复盘稳定的工作流实测与可落地教程型选题。',
-    weights: {
-      heat: 0.16,
-      timeliness: 0.16,
-      relevance: 0.24,
-      depth: 0.22,
-      novelty: 0.12,
-      track_record: 0.1,
-    },
-  },
-];
-
-export const DEFAULT_TOPIC_SCREENING_STRATEGY: TopicScreeningStrategy = {
-  preset: 'balanced',
-  window_hours: 48,
-  max_daily_topics: 4,
-  per_source_cap: 8,
-  min_material_chars: 40,
-  novelty_lookback_days: 7,
-  focus_keywords: [],
-  mute_keywords: [],
-  weights: { ...DEFAULT_BALANCED_WEIGHTS },
-};
 
 export async function listTopics(params?: {
   status?: TopicStatus | 'all';
@@ -278,19 +207,4 @@ export async function mergeTopics(payload: TopicMergePayload): Promise<ApiResult
 
 export async function listActiveTemplates(): Promise<ApiResult<Template[]>> {
   return requestData<Template[]>('/templates?status=active');
-}
-
-export async function getTopicStrategy(): Promise<ApiResult<TopicStrategyState>> {
-  return requestData<TopicStrategyState>('/topics/strategy');
-}
-
-export async function updateTopicStrategy(
-  patch: Partial<TopicScreeningStrategy>,
-): Promise<ApiResult<TopicStrategyState>> {
-  return requestData<TopicStrategyState>(
-    '/topics/strategy', {
-      method: 'PUT',
-      body: JSON.stringify(patch),
-    },
-  );
 }

@@ -344,11 +344,3 @@ def remove_source_health(source_id: int) -> None:
         if key in state["source_health"]:
             del state["source_health"][key]
             save_state(state)
-
-
-def get_fetch_history(
-    limit: int = MAX_FETCH_HISTORY,
-    db: Session | None = None,
-) -> list[dict[str, Any]]:
-    history = list(load_state(db=db)["fetch_history"])
-    return history[:limit]

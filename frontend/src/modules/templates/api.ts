@@ -6,8 +6,6 @@ import type {
   TemplateCategory,
   TemplateDeconstructRequest,
   TemplateDeconstructResult,
-  TemplateExtractRequest,
-  TemplateExtractResult,
   TemplatePayload,
   TemplateStatus,
   TopicBriefing,
@@ -72,17 +70,6 @@ export async function deleteTemplate(templateId: number): Promise<ApiResult<{ de
   return requestData<{ deleted: boolean }>(
     `/templates/${templateId}`, {
       method: 'DELETE',
-    },
-  );
-}
-
-export async function extractTemplateFromSamples(
-  payload: TemplateExtractRequest,
-): Promise<ApiResult<TemplateExtractResult>> {
-  return requestData<TemplateExtractResult>(
-    '/templates/extract', {
-      method: 'POST',
-      body: JSON.stringify(payload),
     },
   );
 }

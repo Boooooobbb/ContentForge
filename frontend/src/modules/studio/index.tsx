@@ -41,10 +41,7 @@ import {
   createStudioArticleAnnotation,
   deleteStudioArticleAnnotation,
   exportStudioArticleWechat,
-  fetchStudioArticleAnnotations,
-  fetchStudioArticleImages,
   fetchStudioContext,
-  fetchStudioImageConfig,
   fetchStudioMaterialDetail,
   fetchTopicsForStudio,
   generateStudioDraft,
@@ -57,6 +54,7 @@ import {
   type GenerateImagePayload,
   type SaveArticlePayload,
 } from './api';
+import { insertImage } from './components/previewImages';
 import { DraftEditorPane, type FocusSelectionRequest } from './components/DraftEditorPane';
 import { SourceTracePane } from './components/SourceTracePane';
 import { FocusAnnotationsDrawer, type StudioAnnotationsPanelProps } from './components/StudioAnnotationsPanel';
@@ -104,8 +102,6 @@ const EMPTY_ANNOTATIONS: ArticleAnnotation[] = [];
 interface StudioPageCache {
   ctx: StudioContext;
   topics: TopicBriefing[];
-  imageConfig: StudioImageConfig | null;
-  images: StudioGeneratedImage[];
 }
 
 function makeStudioCacheKey(topicId: number | null, articleId: number | null): string {
@@ -232,10 +228,10 @@ export function StudioPage() {
 
   // AI Image generation state (placeholder or connected real API)
   const [imageConfig, setImageConfig] = useState<StudioImageConfig | null>(
-    () => initialCache?.imageConfig ?? null,
+    () => initialCache?.ctx.image_config ?? null,
   );
   const [articleImages, setArticleImages] = useState<StudioGeneratedImage[]>(
-    () => initialCache?.images ?? [],
+    () => initialCache?.ctx.images ?? [],
   );
   const [isGeneratingImage, setIsGeneratingImage] = useState<boolean>(false);
   const [editorCursorPos, setEditorCursorPos] = useState<number | null>(null);
@@ -253,6 +249,7 @@ export function StudioPage() {
   const [justCopiedWechat, setJustCopiedWechat] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const contextVersion = useRef(0);
+  const createdArticleId = useRef<number | null>(null);
   const articleMutation = useRef<number | null>(null);
   const restoredAnnotations = useRef(new Set<string>());
 
@@ -313,8 +310,6 @@ export function StudioPage() {
     (
       ctx: StudioContext,
       topicsData: TopicBriefing[],
-      imgCfg: StudioImageConfig | null,
-      images: StudioGeneratedImage[],
     ) => {
       const strictlyActive = ctx.active_templates.filter(
         (tpl) => tpl.status === 'active',
@@ -325,7 +320,7 @@ export function StudioPage() {
       setSelectedMaterialIds(ctx.selected_material_ids);
       setActiveTemplates(strictlyActive);
       setRecommendedTemplateId(ctx.recommended_template_id);
-      setImageConfig(imgCfg);
+      setImageConfig(ctx.image_config ?? null);
       setSelectedTemplateId(
         resolveDefaultTemplateId(strictlyActive, ctx.article, ctx.recommended_template_id),
       );
@@ -333,7 +328,7 @@ export function StudioPage() {
       const eventId = getStudioEventId(ctx.topic);
       setLeftTab(ctx.article || eventId ? 'sources' : 'setup');
       if (eventId && !ctx.article) setMobilePane('left');
-      setArticleImages(images);
+      setArticleImages(ctx.images ?? []);
     },
     [applyArticleToEditor],
   );
@@ -344,12 +339,7 @@ export function StudioPage() {
       const cacheKey = makeStudioCacheKey(opts.topicId ?? null, opts.articleId ?? null);
       const cached = getCached<StudioPageCache>(cacheKey);
       if (cached) {
-        applyStudioState(
-          cached.ctx,
-          cached.topics,
-          cached.imageConfig,
-          cached.images,
-        );
+        applyStudioState(cached.ctx, cached.topics);
         setLoading(false);
       } else {
         setLoading(true);
@@ -367,54 +357,8 @@ export function StudioPage() {
         if (signal.aborted) return;
 
         const ctx = ctxRes.data;
-        const currentArticle = ctx.article;
-        const needsImagesFetch = Boolean(
-          currentArticle && ctx.images === undefined,
-        );
-        const needsAnnotationsFetch = Boolean(
-          currentArticle && currentArticle.annotations === undefined,
-        );
-        const needsImgCfgFetch = ctx.image_config === undefined;
-
-        const [imagesResult, annotationsResult, imgCfgRes] =
-          needsImagesFetch || needsAnnotationsFetch || needsImgCfgFetch
-            ? await Promise.all([
-                needsImagesFetch && currentArticle
-                  ? fetchStudioArticleImages(currentArticle.id).catch(() => null)
-                  : Promise.resolve(null),
-                needsAnnotationsFetch && currentArticle
-                  ? fetchStudioArticleAnnotations(currentArticle.id).catch(() => null)
-                  : Promise.resolve(null),
-                needsImgCfgFetch
-                  ? fetchStudioImageConfig()
-                  : Promise.resolve(null),
-              ])
-            : [null, null, null];
-        if (signal.aborted) return;
-
-        const resolvedArticle =
-          currentArticle && annotationsResult
-            ? { ...currentArticle, annotations: annotationsResult.data }
-            : currentArticle;
-        const resolvedCtx: StudioContext = {
-          ...ctx,
-          article: resolvedArticle,
-        };
-        const resolvedImgCfg = ctx.image_config ?? imgCfgRes?.data ?? null;
-        const resolvedImages = ctx.images ?? imagesResult?.data ?? [];
-
-        applyStudioState(
-          resolvedCtx,
-          topicsRes.data,
-          resolvedImgCfg,
-          resolvedImages,
-        );
-        setCached<StudioPageCache>(cacheKey, {
-          ctx: resolvedCtx,
-          topics: topicsRes.data,
-          imageConfig: resolvedImgCfg,
-          images: resolvedImages,
-        });
+        applyStudioState(ctx, topicsRes.data);
+        setCached<StudioPageCache>(cacheKey, { ctx, topics: topicsRes.data });
       } catch (err) {
         if (signal.aborted) return;
         const msg =
@@ -428,6 +372,12 @@ export function StudioPage() {
   );
 
   useEffect(() => {
+    // Newly generated drafts already have a complete response. Do not refetch it
+    // over edits made while the URL changes from a topic to the saved article.
+    if (queryArticleId && queryArticleId === createdArticleId.current) {
+      createdArticleId.current = null;
+      return;
+    }
     const controller = new AbortController();
     void loadContext({ topicId: queryTopicId, articleId: queryArticleId }, controller.signal);
     return () => controller.abort();
@@ -618,6 +568,13 @@ export function StudioPage() {
       invalidateCache('articles:');
       invalidateCache('topics:');
       applyArticleToEditor(res.data);
+      if (!article) {
+        createdArticleId.current = res.data.id;
+        const next = new URLSearchParams(searchParams);
+        next.delete('topicId');
+        next.set('articleId', String(res.data.id));
+        setSearchParams(next, { replace: true });
+      }
       setLeftTab('sources');
       setMobilePane('center');
       setFeedback({
@@ -681,8 +638,12 @@ export function StudioPage() {
     }
   };
 
-  const persistEditor = useCallback(async (currentArticle: Article) => {
-    const payload: SaveArticlePayload = {
+  const persistEditor = useCallback(async (currentArticle: Article, imageMarkdown?: string) => {
+    const payload: SaveArticlePayload = imageMarkdown !== undefined ? {
+      expected_updated_at: currentArticle.updated_at,
+      content_markdown: imageMarkdown,
+    } : {
+      expected_updated_at: currentArticle.updated_at,
       title: draftTitle.trim() || currentArticle.title,
       outline: draftOutline.filter((item) => item.trim().length > 0),
       content_markdown: draftMarkdown,
@@ -690,9 +651,12 @@ export function StudioPage() {
       personal_viewpoint: personalViewpoint.trim(),
     };
     const res = await saveStudioArticle(currentArticle.id, payload);
-    if (!isCurrentMutation()) return null;
-    invalidateCache('studio:');
+    invalidateCache('studio:ctx:');
     invalidateCache('articles:');
+    if (!isCurrentMutation()) return null;
+    setArticle(res.data);
+    // An image edit only saves the body. Leave unsaved sidebar and title edits alone.
+    if (imageMarkdown !== undefined) return res.data;
     if (res.data.status === 'published') {
       void fetchWeeklyTarget().then(({ data }) => {
           emitWeeklyTargetUpdated({
@@ -701,7 +665,6 @@ export function StudioPage() {
           });
       }).catch(() => setFeedback({ variant: 'error', message: '稿件已保存，但未能刷新本周进度。' }));
     }
-    setArticle(res.data);
     setDraftTitle(res.data.title);
     setDraftOutline(res.data.outline);
     setDraftMarkdown(res.data.content_markdown);
@@ -710,13 +673,17 @@ export function StudioPage() {
     return res.data;
   }, [draftTitle, draftOutline, draftMarkdown, draftStatus, personalViewpoint, isCurrentMutation]);
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (imageMarkdown?: string) => {
     if (!article || actionsDisabled || !startArticleMutation()) return false;
     setIsSaving(true);
     setFeedback(null);
+    if (imageMarkdown !== undefined) {
+      setDraftMarkdown(imageMarkdown);
+      setEditorCursorPos(null);
+    }
     try {
-      if (!await persistEditor(article)) return false;
-      setFeedback({
+      if (!await persistEditor(article, imageMarkdown)) return false;
+      if (imageMarkdown === undefined) setFeedback({
         variant: 'success',
         message: '稿件修改与状态已保存。',
       });
@@ -830,6 +797,7 @@ export function StudioPage() {
     try {
       const res = await selectStudioArticleVariant(article.id, {
         variant_id: variantId,
+        expected_updated_at: article.updated_at,
         current_title: draftTitle,
         current_title_options: article.title_options,
         current_outline: draftOutline,
@@ -1006,11 +974,8 @@ export function StudioPage() {
         const restoredMarkdown = draftMarkdown.slice(0, range.start) + annotation.selected_text + draftMarkdown.slice(range.end);
         // Persist the restored text before removing the applied record, so a failed save keeps undo available.
         const saved = await saveStudioArticle(article.id, {
-          title: article.title,
-          outline: article.outline,
+          expected_updated_at: article.updated_at,
           content_markdown: restoredMarkdown,
-          status: article.status,
-          personal_viewpoint: article.personal_viewpoint,
         });
         restoredAnnotations.current.add(undoKey);
         if (!isCurrentMutation()) return;
@@ -1104,43 +1069,18 @@ export function StudioPage() {
       return;
     }
 
-    setDraftMarkdown((prev) => {
-      const trimmedPrev = prev.trimEnd();
-      if (placement === 'top') {
-        const headingMatch = prev.match(/^#\s[^\r\n]+\r?\n?/);
-        if (headingMatch) {
-          const head = headingMatch[0].trimEnd();
-          const rest = prev.slice(headingMatch[0].length).replace(/^\s+/, '');
-          return `${head}\n\n${markdownSnippet}${rest ? `\n\n${rest}` : ''}`;
-        }
-        return `${markdownSnippet}${prev.trimStart() ? `\n\n${prev.trimStart()}` : ''}`;
-      }
-
-      if (placement === 'cursor' && editorCursorPos != null) {
-        const safePos = Math.max(0, Math.min(prev.length, editorCursorPos));
-        const before = prev.slice(0, safePos).replace(/\n+$/, '');
-        const after = prev.slice(safePos).replace(/^\n+/, '');
-        return `${before ? `${before}\n\n` : ''}${markdownSnippet}${after ? `\n\n${after}` : ''}`;
-      }
-
-      return `${trimmedPrev ? `${trimmedPrev}\n\n` : ''}${markdownSnippet}`;
-    });
-
+    const firstHeading = draftMarkdown.match(/^#\s[^\r\n]+(?:\r?\n)*/)?.[0];
+    const offset = placement === 'top' ? firstHeading?.length ?? 0
+      : placement === 'cursor' ? editorCursorPos ?? draftMarkdown.length : draftMarkdown.length;
+    void handleSave(insertImage(draftMarkdown, offset, markdownSnippet));
     setMobilePane('center');
     setFocusImageDrawerOpen(false);
-    setFeedback({
-      variant: 'success',
-      message: '已将配图插入正文（按 Ctrl+S 或点右上「保存」即可写入稿件）。',
-    });
   };
 
   const sourcePane = eventId ? (
     <StudioReports
       key={eventId}
       timeline={timeline}
-      citations={article?.citations ?? []}
-      active={activeRefIndex}
-      token={highlightToken}
       disabled={actionsDisabled}
     />
   ) : (
@@ -1213,7 +1153,7 @@ export function StudioPage() {
                 <span className="hidden text-[11px] font-normal text-[#92918b] tabular-nums sm:inline">
                   {charCount.toLocaleString('zh-CN')} 字 ·{' '}
                   <span className={hasUnsavedChanges ? 'text-[#016a71]' : undefined}>
-                    {hasUnsavedChanges ? '未保存' : '已保存'}
+                    {isSaving ? '保存中…' : hasUnsavedChanges ? '未保存' : '已保存'}
                   </span>
                 </span>
 
@@ -1596,7 +1536,8 @@ export function StudioPage() {
               onAnnotationClick={handlePreviewAnnotationClick}
               onTitleChange={setDraftTitle}
               checkedReports={checkedReports}
-              onSave={handleSave}
+              onImageChange={handleSave}
+              isSaving={isSaving}
               onMarkdownChange={setDraftMarkdown}
               onCursorChange={setEditorCursorPos}
               onCitationClick={handleCitationClick}

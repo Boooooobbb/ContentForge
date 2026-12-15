@@ -127,7 +127,17 @@ def test_picked_report_images_in_variants_and_export(client, monkeypatch):
     assert '<img src="https://cdn.example.org/a.png"' in html and "图源" not in html
     assert "参考来源" not in html and "[1]" not in html
     replacement = switched["content_markdown"].replace(images[0]["url"], images[1]["url"])
-    edited = client.put(base, json={"content_markdown": replacement}).json()["data"]
+    # Preview auto-save updates only this variant's Markdown. An older tab cannot
+    # accidentally apply edits to a different variant after the selection changes.
+    stale = {"content_markdown": replacement, "expected_updated_at": article["updated_at"]}
+    assert client.put(base, json=stale).status_code == 409
+    update = {"content_markdown": replacement, "expected_updated_at": switched["updated_at"]}
+    edited = client.put(base, json=update).json()["data"]
+    assert edited["title"] == switched["title"] and edited["status"] == switched["status"]
+    assert client.put(base, json={**update, "content_markdown": "过期编辑"}).status_code == 409
+    assert client.post(base + "/select-variant", json={
+        "variant_id": "var_1", "expected_updated_at": switched["updated_at"]
+    }).status_code == 409
     assert edited["draft_variants"][1]["content_markdown"] == replacement
     assert edited["draft_variants"][0]["content_markdown"] == article["content_markdown"]
     deleted = replacement.replace(f"![]({images[1]['url']})", "")

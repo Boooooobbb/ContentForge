@@ -324,7 +324,7 @@ export function MarkdownPreview({
         return <hr key={index} className="my-4 border-[#e5e3de]" />;
       case 'image':
         return (
-          <figure key={index} className={'space-y-2 ' + (move.moving?.offset === block.offset ? 'opacity-50' : '')}>
+          <figure key={index} className={'group/image relative space-y-2 ' + (move.moving?.offset === block.offset ? 'opacity-50' : '')}>
             <div className="select-none overflow-hidden rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-1.5"
               onDragStart={event => event.preventDefault()}
               onPointerDown={event => {
@@ -335,23 +335,26 @@ export function MarkdownPreview({
               <ZoomImage key={block.url} src={block.url} alt={block.alt || '文章配图'} className="mx-auto max-h-[420px] w-full rounded-[8px] object-contain" />
             </div>
             {imageActions && (
-              <div className="flex select-none flex-wrap justify-center gap-1 text-xs font-medium">
+              <>
                 <button type="button" disabled={imageActions.disabled}
                   aria-pressed={move.moving?.offset === block.offset}
+                  aria-label={move.moving?.offset === block.offset ? '取消移动' : '移动图片'}
                   title="拖到段落之间，或点击后选择位置"
                   onPointerDown={event => move.start(event, block)} onClick={() => move.toggle(block)}
-                  className="inline-flex touch-none cursor-grab items-center gap-1 rounded-lg px-2 py-2 text-stone-600 hover:bg-stone-100 active:cursor-grabbing">
-                  <GripVertical size={15} aria-hidden />{move.moving?.offset === block.offset ? '取消移动' : '移动图片'}
+                  className="absolute -right-5 top-1/2 !mt-0 flex h-10 w-6 -translate-y-1/2 touch-none cursor-grab items-center justify-center rounded-lg text-stone-500 hover:bg-teal-50 hover:text-teal-700 active:cursor-grabbing sm:-right-6">
+                  <GripVertical size={19} aria-hidden />
                 </button>
-                <button type="button" disabled={imageActions.disabled} onClick={() => imageActions.replace(block)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-2 text-teal-800 hover:bg-teal-50 disabled:opacity-50">
-                  <Replace size={14} aria-hidden />替换图片
-                </button>
-                <button type="button" disabled={imageActions.disabled} onClick={() => imageActions.remove(block)}
-                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-stone-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-50">
-                  <Trash2 size={14} aria-hidden />删除图片
-                </button>
-              </div>
+                <div className="absolute right-3 top-3 !mt-0 flex gap-0.5 rounded-lg border border-stone-200 bg-white/95 p-0.5 shadow-sm transition-opacity [@media(hover:hover)]:opacity-0 group-hover/image:opacity-100 focus-within:opacity-100">
+                  <button type="button" disabled={imageActions.disabled} onClick={() => imageActions.replace(block)}
+                    title="替换图片" aria-label="替换图片" className="rounded-md p-2 text-stone-600 hover:bg-teal-50 hover:text-teal-800">
+                    <Replace size={15} aria-hidden />
+                  </button>
+                  <button type="button" disabled={imageActions.disabled} onClick={() => imageActions.remove(block)}
+                    title="删除图片" aria-label="删除图片" className="rounded-md p-2 text-stone-600 hover:bg-red-50 hover:text-red-700">
+                    <Trash2 size={15} aria-hidden />
+                  </button>
+                </div>
+              </>
             )}
             {block.alt && <figcaption className="text-center text-[12px] text-[#92918b]">{block.alt}</figcaption>}
           </figure>

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { ExternalLink, Images, ListFilter, RefreshCw, X } from 'lucide-react';
 import { apiRequest } from '@/shared/api';
 import { invalidateCache } from '@/shared/cache';
 import { cachedStory, loadStory, ReportList, SelectReports, type ImagePick, type Story } from '@/shared/StoryDialog';
-import type { CitationItem, Material, TopicBriefing } from '@/shared/types';
+import type { Material, TopicBriefing } from '@/shared/types';
 
 export function getStudioEventId(topic: TopicBriefing | null) {
   return topic?.materials.find(m => m.url?.startsWith('https://aihot.news/items/'))?.id;
@@ -81,74 +82,51 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
   return { story, keys, setKeys, images, toggleImage, clearImages: () => setImages([]), error, retry, resolve };
 }
 
-export function StudioReports({ timeline, citations, disabled, active, token }: {
+export function StudioReports({ timeline, disabled }: {
   timeline: ReturnType<typeof useStudioReports>;
-  citations: CitationItem[];
   disabled: boolean;
-  active: number | null;
-  token: number;
 }) {
   const { story, keys, setKeys, images, toggleImage, clearImages, error, retry } = timeline;
   const [showAll, setShowAll] = useState(false);
   const reports = story?.reports ?? [];
   const visible = showAll ? reports : reportsBySource(reports, keys);
   const hasMore = new Set(reports.map(r => r.source)).size < reports.length;
-  const current = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
-    if (active != null) current.current?.scrollIntoView({ block: 'center' });
-  }, [active, token]);
+  const iconButton = 'inline-flex size-8 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-200/70 hover:text-teal-800 disabled:opacity-40';
+  const filterLabel = showAll ? '按信源精简' : '查看全部 ' + reports.length + ' 篇报道';
   const missing = story && keys.some(k => !story.reports.some(r => r.key === k));
   return (
     <section data-report-scroll aria-label="同一事件的报道" className="h-full overflow-y-auto px-3.5 pb-4 text-xs text-stone-600">
-      <div className="sticky top-0 z-20 space-y-2 border-b border-[#e5e3de] bg-[#faf8f5] py-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-[13px] font-medium text-stone-800">同一事件 · 各家报道</h3>
-          <div className="flex gap-3 text-teal-800">
-            {story && <a href={story.url} target="_blank" rel="noreferrer" className="hover:underline">AIHOT 事件页 ↗</a>}
-            <button onClick={retry} disabled={disabled || (!story && !error)} className="hover:underline disabled:opacity-50">刷新</button>
+      <div className="sticky top-0 z-20 border-b border-stone-200 bg-[#faf8f5] py-2">
+        <div className="flex items-center justify-between gap-1">
+          {story ? (
+            <SelectReports reports={visible} keys={keys} setKeys={setKeys} disabled={disabled}
+              compactLabel={showAll ? '报道' : '信源'} />
+          ) : <span>参考报道</span>}
+          <div className="flex items-center gap-0.5">
+            {!!images.length && (
+              <button type="button" title="清空选图，恢复自动配图" aria-label={'清空手选的 ' + images.length + ' 张图片'}
+                className="flex h-7 items-center gap-1 rounded-full bg-teal-50 px-2 text-teal-800 hover:bg-teal-100"
+                disabled={disabled} onClick={clearImages}>
+                <Images size={13} />{images.length}<X size={12} />
+              </button>
+            )}
+            {hasMore && (
+              <button type="button" aria-label={filterLabel} title={filterLabel} aria-expanded={showAll}
+                className={iconButton + (showAll ? '' : ' bg-teal-50 !text-teal-800')}
+                onClick={() => setShowAll(!showAll)}>
+                <ListFilter size={16} />
+              </button>
+            )}
+            {story && <a href={story.url} target="_blank" rel="noreferrer" aria-label="打开 AIHOT 事件页"
+              title="打开 AIHOT 事件页" className={iconButton}><ExternalLink size={15} /></a>}
+            <button type="button" onClick={retry} disabled={disabled || (!story && !error)}
+              title="刷新报道" aria-label="刷新报道" className={iconButton}>
+              <RefreshCw size={15} className={!story && !error ? 'animate-spin' : ''} />
+            </button>
           </div>
         </div>
-        {story && (
-          <>
-            <div className="flex justify-between gap-1 tabular-nums">
-              <span>{story.source_count} 个信源 · {story.report_count} 篇报道</span>
-              <div className="flex gap-2">
-                <span aria-live="polite">已选 {keys.length} / {visible.length}</span>
-                <SelectReports reports={visible} keys={keys} setKeys={setKeys} disabled={disabled} />
-              </div>
-            </div>
-            <div className="flex justify-between gap-1 text-stone-500">
-              <span>{story.report_count > reports.length && `最新 ${reports.length} 篇 · `}北京时间</span>
-              {hasMore && (
-                <button className="text-teal-800 hover:underline" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
-                  {showAll ? '按信源精简' : `查看全部 ${reports.length} 篇`}
-                </button>
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-1">
-              <span aria-live="polite">
-                {images.length ? '仅插入手选原图 ' + images.length + ' / 12 张' : '按正文自动配图，最多 3 张 · 可手选'}
-              </span>
-              {!!images.length && <button className="text-teal-800 hover:underline" disabled={disabled} onClick={clearImages}>清空选图</button>}
-            </div>
-            <p className="text-[11px] text-stone-500">使用报道原图外链，发布前请核对图片和授权。</p>
-          </>
-        )}
         {missing && <button disabled={disabled} className="text-red-700" onClick={() => setKeys([])}>所选报道已变化，点击清空重选</button>}
       </div>
-      {citations.length > 0 && (
-        <div className="space-y-2 border-b py-3">
-          <h4 className="font-semibold">当前稿件参考报道</h4>
-          {!keys.length && <p>未另选报道时，重写沿用当前报道。</p>}
-          {citations.map(c => (
-            <a key={c.ref_index} ref={active === c.ref_index ? current : null}
-              className={'block rounded p-1 hover:underline ' + (active === c.ref_index ? 'bg-teal-100' : '')}
-              href={c.url} target="_blank" rel="noreferrer">
-              {c.source_name} · {c.title} ↗
-            </a>
-          ))}
-        </div>
-      )}
       {story ? (
         <ReportList reports={visible} keys={keys} setKeys={setKeys} pending={disabled}
           picker={{ selected: images, toggle: toggleImage, disabled }} />

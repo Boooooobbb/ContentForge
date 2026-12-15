@@ -7,7 +7,6 @@ import type {
   Material,
   StudioContext,
   StudioGeneratedImage,
-  StudioImageConfig,
   TopicBriefing,
   WeChatExportResult,
   WritingLengthPreset,
@@ -63,11 +62,12 @@ export interface RegenerateArticlePayload {
 }
 
 export interface SaveArticlePayload {
-  title: string;
-  outline: string[];
+  expected_updated_at: string;
   content_markdown: string;
-  status: ArticleStatus;
-  personal_viewpoint: string;
+  title?: string;
+  outline?: string[];
+  status?: ArticleStatus;
+  personal_viewpoint?: string;
 }
 
 export async function fetchStudioContext(params: {
@@ -143,6 +143,7 @@ export async function selectStudioArticleVariant(
   articleId: number,
   payload: {
     variant_id: string;
+    expected_updated_at: string;
     current_title?: string;
     current_title_options?: string[];
     current_outline?: string[];
@@ -254,20 +255,6 @@ export async function exportStudioArticleWechat(
       method: 'POST',
     },
   );
-}
-
-export async function fetchStudioImageConfig(): Promise<{
-  data: StudioImageConfig;
-}> {
-  return requestData<StudioImageConfig>(
-    '/studio/image-config');
-}
-
-export async function fetchStudioArticleImages(articleId: number): Promise<{
-  data: StudioGeneratedImage[];
-}> {
-  return requestData<StudioGeneratedImage[]>(
-    `/studio/articles/${articleId}/images`);
 }
 
 export async function generateStudioImage(

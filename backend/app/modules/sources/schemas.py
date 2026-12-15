@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any
-
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.config import settings
 from app.core.responses import SourceType
@@ -89,43 +86,6 @@ class SourceUpdate(BaseModel):
         if v is None:
             return None
         return [tag.strip() for tag in v if tag and tag.strip()]
-
-
-class SourceRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    name: str
-    source_type: str
-    url: str
-    fetch_interval_minutes: int
-    tags: list[str]
-    ip_topic: str
-    weight: int
-    is_active: bool
-    last_fetched_at: datetime | None
-    material_count: int = 0
-    next_fetch_at: datetime | None = None
-    is_due: bool = False
-    health: dict[str, Any] | None = None
-    created_at: datetime
-    updated_at: datetime
-
-
-class MaterialRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    source_id: int | None
-    title: str
-    url: str
-    summary: str
-    content: str
-    source_name: str
-    tags: list[str]
-    published_at: datetime | None
-    fetched_at: datetime
-    is_manual: bool
 
 
 class ManualMaterialCreate(BaseModel):
@@ -249,35 +209,3 @@ class OpmlImportRequest(BaseModel):
     @classmethod
     def clean_ip_topic(cls, v: str) -> str:
         return v.strip() or settings.DEFAULT_IP_NAME
-
-
-class FetchSourceResult(BaseModel):
-    source_id: int
-    fetched_count: int
-    inserted_count: int
-    deduplicated_count: int
-    url_dedup_count: int = 0
-    title_dedup_count: int = 0
-    fetch_mode: str = "live"
-    not_modified: bool = False
-    duration_ms: int = 0
-    error_message: str | None = None
-    dedup_details: list[dict[str, Any]] = Field(default_factory=list)
-    materials: list[dict[str, Any]]
-
-
-class FetchAllResult(BaseModel):
-    sources_processed: int
-    failed_sources_count: int = 0
-    fetched_count: int
-    inserted_count: int
-    deduplicated_count: int
-    url_dedup_count: int = 0
-    title_dedup_count: int = 0
-    fetch_mode: str = "live"
-    not_modified: bool = False
-    duration_ms: int = 0
-    error_message: str | None = None
-    dedup_details: list[dict[str, Any]] = Field(default_factory=list)
-    materials: list[dict[str, Any]]
-    results: list[dict[str, Any]]
