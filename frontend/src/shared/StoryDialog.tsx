@@ -16,7 +16,7 @@ interface Report {
   url: string;
 }
 
-interface Story {
+export interface Story {
   title: string;
   summary: string;
   url: string;
@@ -29,7 +29,6 @@ interface Props {
   material?: Pick<Material, 'id' | 'url'>;
   topicId?: number;
   disabled?: boolean;
-  onApply?: (reports: Material[]) => void;
 }
 
 const link = 'text-xs font-medium text-teal-800 hover:underline disabled:opacity-50';
@@ -55,7 +54,7 @@ function Preview({ id }: { id: string }) {
   );
 }
 
-function Timeline({ id, topicId, onApply, close }: Omit<Props, 'material'> & { id: number; close: () => void }) {
+function Timeline({ id, topicId, close }: Omit<Props, 'material'> & { id: number; close: () => void }) {
   const navigate = useNavigate();
   const [event, setEvent] = useState<Story>();
   const [keys, setKeys] = useState<string[]>([]);
@@ -74,17 +73,9 @@ function Timeline({ id, topicId, onApply, close }: Omit<Props, 'material'> & { i
     setPending(true);
     setError('');
     try {
-      const reports = await apiRequest<Material[]>(path + '/reports', {
-        method: 'POST', body: JSON.stringify(keys),
-      });
-      invalidateCache('sources:');
-      invalidateCache('studio:');
-      if (onApply) onApply(reports);
-      else {
-        const target = topicId ?? (await convertMaterialToTopic(id)).data.topic_id;
-        invalidateCache('topics:');
-        navigate('/studio?topicId=' + target, { state: { topicId: target, reports } });
-      }
+      const target = topicId ?? (await convertMaterialToTopic(id)).data.topic_id;
+      invalidateCache('topics:');
+      navigate('/studio?topicId=' + target, { state: { topicId: target, reportKeys: keys } });
       close();
     } catch (e) {
       setError(message(e));
@@ -101,7 +92,7 @@ function Timeline({ id, topicId, onApply, close }: Omit<Props, 'material'> & { i
           {!event && error
             ? <Button onClick={() => { setError(''); setAttempt(n => n + 1); }}>重试</Button>
             : <Button disabled={!keys.length || pending} onClick={apply}>
-              {pending ? '核对报道中…' : onApply ? '应用到参考素材' : topicId ? '用所选报道写稿' : '转为选题并写稿'}
+              {pending ? '进入工作台…' : topicId ? '用所选报道写稿' : '转为选题并写稿'}
             </Button>}
         </div>
       </div>}>
@@ -115,25 +106,7 @@ function Timeline({ id, topicId, onApply, close }: Omit<Props, 'material'> & { i
         <h4 className="mt-5 border-t pt-4 text-sm font-semibold">报道时间线 · 北京时间
           {event.report_count > event.reports.length && ' · 仅展示最新 ' + event.reports.length + ' 篇'}
         </h4>
-        <ol className="ml-2 border-l border-stone-200">
-          {event.reports.map(r => {
-            const checked = keys.includes(r.key);
-            return <li key={r.key} className="relative py-3 pl-5">
-              <label className="block cursor-pointer">
-                <input type="checkbox" checked={checked} disabled={pending || (!checked && keys.length >= 8)}
-                  className="absolute -left-2 top-4 size-4 accent-teal-700"
-                  onChange={() => setKeys(old => checked ? old.filter(k => k !== r.key) : [...old, r.key])}/>
-                <span className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                  <time>{r.time}</time><strong>{r.source}</strong>
-                  {r.primary && <span className="rounded bg-teal-50 px-2 py-1 text-teal-800">一手发布</span>}
-                </span>
-                <span className="my-1 block text-sm font-medium">{r.title}</span>
-              </label>
-              <a className={link + ' float-right'} href={r.url} target="_blank" rel="noreferrer">AIHOT 报道 ↗</a>
-              <ReportDetails id={r.key} />
-            </li>;
-          })}
-        </ol>
+        <ReportList reports={event.reports} keys={keys} setKeys={setKeys} pending={pending} />
       </>}
     </Modal>
   );
@@ -156,4 +129,34 @@ export function StoryButton({ material, ...props }: Props) {
     <button type="button" disabled={props.disabled} className={link} onClick={() => setOpen(true)}>事件与报道时间线</button>
     {open && createPortal(<Timeline key={material.id} id={material.id} {...props} close={() => setOpen(false)} />, document.body)}
   </>;
+}
+
+export function ReportList({ reports, keys, setKeys, pending }: {
+  reports: Story['reports'];
+  keys: string[];
+  setKeys: React.Dispatch<React.SetStateAction<string[]>>;
+  pending: boolean;
+}) {
+  return (
+    <ol className="ml-2 border-l border-stone-200">
+      {reports.map(r => {
+        const checked = keys.includes(r.key);
+        return <li key={r.key} className="relative py-3 pl-5">
+          <label className="block cursor-pointer">
+            <input type="checkbox" checked={checked} disabled={pending || (!checked && keys.length >= 8)}
+              className="absolute -left-2 top-4 size-4 accent-teal-700"
+              onChange={() => setKeys(old => checked ? old.filter(k => k !== r.key) : [...old, r.key])}/>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
+              <strong className="break-words text-stone-700">{r.source}</strong>
+              {r.primary && <span className="rounded bg-teal-50 px-1.5 py-0.5 text-teal-800">一手发布</span>}
+              <time className="tabular-nums">{r.time}</time>
+            </span>
+            <span className="my-1 block break-words text-sm font-medium leading-5 text-stone-800">{r.title}</span>
+          </label>
+          <a className={link + ' float-right'} href={r.url} target="_blank" rel="noreferrer">AIHOT 报道 ↗</a>
+          <ReportDetails id={r.key} />
+        </li>;
+      })}
+    </ol>
+  );
 }

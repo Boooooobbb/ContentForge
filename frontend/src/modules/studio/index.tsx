@@ -1,4 +1,3 @@
-import { StoryButton } from '@/shared/StoryDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { memoryId, publicationMessage, WritingMemory } from '@/shared/WritingMemory';
 import { PublishBackfillModal } from '@/modules/articles/components/PublishBackfillModal';
@@ -61,6 +60,7 @@ import { DraftEditorPane, type FocusSelectionRequest } from './components/DraftE
 import { SourceTracePane } from './components/SourceTracePane';
 import { FocusAnnotationsDrawer, type StudioAnnotationsPanelProps } from './components/StudioAnnotationsPanel';
 import { StudioImagePanel } from './components/StudioImagePanel';
+import { getStudioEventId, StudioReports, useStudioReports } from './components/StudioReports';
 import { StudioInspectorPane, type StudioInspectorTab } from './components/StudioInspectorPane';
 import {
   copyWechatRichText,
@@ -140,7 +140,7 @@ export function StudioPage() {
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [memoryVersion, setMemoryVersion] = useState(0);
-  const incoming = useRef(useLocation().state as { topicId: number; reports: Material[] } | null);
+  const incoming = useRef(useLocation().state as { topicId: number; reportKeys: string[] } | null);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const queryTopicId = parsePositiveInt(searchParams.get('topicId'));
@@ -320,11 +320,8 @@ export function StudioPage() {
       );
       setAllTopics(topicsData);
       setTopic(ctx.topic);
-      const reports = !ctx.article && ctx.topic && ctx.topic.id === incoming.current?.topicId
-        ? incoming.current.reports : undefined;
-      const ids = reports?.map(m => m.id);
-      setAvailableMaterials(reports ? [...reports, ...ctx.available_materials.filter(m => !ids?.includes(m.id))] : ctx.available_materials);
-      setSelectedMaterialIds(ids ?? ctx.selected_material_ids);
+      setAvailableMaterials(ctx.available_materials);
+      setSelectedMaterialIds(ctx.selected_material_ids);
       setActiveTemplates(strictlyActive);
       setRecommendedTemplateId(ctx.recommended_template_id);
       setImageConfig(imgCfg);
@@ -332,7 +329,9 @@ export function StudioPage() {
         resolveDefaultTemplateId(strictlyActive, ctx.article, ctx.recommended_template_id),
       );
       applyArticleToEditor(ctx.article);
-      setLeftTab(ctx.article || reports ? 'sources' : 'setup');
+      const eventId = getStudioEventId(ctx.topic);
+      setLeftTab(ctx.article || eventId ? 'sources' : 'setup');
+      if (eventId && !ctx.article) setMobilePane('left');
       setArticleImages(images);
     },
     [applyArticleToEditor],
@@ -529,6 +528,32 @@ export function StudioPage() {
     }
   };
 
+  const eventId = getStudioEventId(topic);
+  const timeline = useStudioReports(
+    eventId,
+    topic && incoming.current?.topicId === topic.id ? incoming.current.reportKeys : undefined,
+  );
+  const citedIds = article?.citations.flatMap(c => c.material_id == null ? [] : [c.material_id]) ?? [];
+  const selectedCount = eventId ? timeline.keys.length || citedIds.length : selectedMaterialIds.length;
+  const availableCount = eventId ? timeline.story?.reports.length ?? 0 : availableMaterials.length;
+  const resolveMaterialIds = async () => {
+    if (!eventId) return selectedMaterialIds;
+    if (!timeline.keys.length) return citedIds;
+    const ids = await timeline.resolve();
+    if (!isCurrentMutation()) throw new Error('当前选题已更换');
+    return ids;
+  };
+
+  const showSources = () => {
+    if (focusMode) {
+      setFocusSourceDrawerOpen(true);
+      return;
+    }
+    setLeftTab('sources');
+    setLeftPaneOpen(true);
+    setMobilePane('left');
+  };
+
   const handleGenerateDraft = async () => {
     if (actionsDisabled) return;
     if (!topic) {
@@ -545,7 +570,8 @@ export function StudioPage() {
       });
       return;
     }
-    if (selectedMaterialIds.length === 0) {
+    if (!selectedCount) {
+      showSources();
       setFeedback({
         variant: 'warning',
         message: '请至少勾选 1 条参考素材再起草初稿（模板负责结构 · 素材负责事实）。',
@@ -558,7 +584,7 @@ export function StudioPage() {
     setFeedback(null);
     try {
       const inputs = {
-        material_ids: selectedMaterialIds,
+        material_ids: await resolveMaterialIds(),
         template_id: selectedTemplateId,
         personal_viewpoint: personalViewpoint.trim(),
         length_preset: lengthPreset,
@@ -591,7 +617,8 @@ export function StudioPage() {
   };
 
   const handleRegenerateArticle = async (nextTemplateId: number | null, instruction?: string) => {
-    if (!selectedMaterialIds.length) {
+    if (!selectedCount) {
+      showSources();
       setFeedback({ variant: 'error', message: '请至少选择一条参考素材。' });
       return;
     }
@@ -608,7 +635,7 @@ export function StudioPage() {
           template_id: nextTemplateId ?? undefined,
           personal_viewpoint: personalViewpoint.trim(),
           instruction,
-          material_ids: selectedMaterialIds,
+          material_ids: await resolveMaterialIds(),
           length_preset: lengthPreset,
           style_preset: stylePreset,
           memory_id: useMemory ? memoryId : undefined,
@@ -1089,6 +1116,32 @@ export function StudioPage() {
     });
   };
 
+  const sourcePane = eventId ? (
+    <StudioReports
+      key={eventId}
+      timeline={timeline}
+      citations={article?.citations ?? []}
+      active={activeRefIndex}
+      token={highlightToken}
+      disabled={actionsDisabled}
+    />
+  ) : (
+    <SourceTracePane
+      availableMaterials={availableMaterials}
+      linkedMaterialIds={linkedMaterialIds}
+      selectedMaterialIds={selectedMaterialIds}
+      citations={article?.citations ?? []}
+      activeRefIndex={activeRefIndex}
+      highlightToken={highlightToken}
+      embedded
+      loadingMaterialId={loadingMaterialId}
+      onExpandMaterial={(mat) => void handleExpandStudioMaterial(mat)}
+      onToggleMaterial={handleToggleMaterial}
+      onSelectLinkedOnly={handleSelectLinkedOnly}
+      onClearActiveRef={() => setActiveRefIndex(null)}
+    />
+  );
+
   const annotationPanel: StudioAnnotationsPanelProps = {
     annotations: activeVariantAnnotations,
     activeAnnotationId,
@@ -1297,7 +1350,7 @@ export function StudioPage() {
             value={mobilePane}
             onChange={(next) => setMobilePane(next as 'left' | 'center' | 'right')}
             items={[
-              { value: 'left', label: '素材', count: selectedMaterialIds.length },
+              { value: 'left', label: '素材', count: selectedCount },
               { value: 'center', label: '正文' },
               { value: 'right', label: '助手' },
             ]}
@@ -1329,36 +1382,15 @@ export function StudioPage() {
                   value={leftTab}
                   onChange={(next) => setLeftTab(next as 'sources' | 'setup')}
                   items={[
-                    { value: 'sources', label: '参考素材', count: availableMaterials.length },
+                    { value: 'sources', label: '参考素材', count: availableCount },
                     { value: 'setup', label: '选题与起草' },
                   ]}
                 />
               </div>
 
-              <StoryButton material={topic?.materials.find(m => m.url?.startsWith('https://aihot.news/items/'))}
-                disabled={actionsDisabled} onApply={reports => {
-                  const ids = reports.map(m => m.id);
-                  setAvailableMaterials(old => [...reports, ...old.filter(m => !ids.includes(m.id))]);
-                  setSelectedMaterialIds(ids);
-                  setLeftTab('sources');
-                  setFeedback({ variant: 'success', message: '已选用 ' + ids.length + ' 篇报道，下次生成时生效。' });
-                }} />
               {leftTab === 'sources' ? (
                 <div className="min-h-0 flex-1">
-                  <SourceTracePane
-                    availableMaterials={availableMaterials}
-                    linkedMaterialIds={linkedMaterialIds}
-                    selectedMaterialIds={selectedMaterialIds}
-                    citations={article?.citations ?? []}
-                    activeRefIndex={activeRefIndex}
-                    highlightToken={highlightToken}
-                    embedded
-                    loadingMaterialId={loadingMaterialId}
-                    onExpandMaterial={(mat) => void handleExpandStudioMaterial(mat)}
-                    onToggleMaterial={handleToggleMaterial}
-                    onSelectLinkedOnly={handleSelectLinkedOnly}
-                    onClearActiveRef={() => setActiveRefIndex(null)}
-                  />
+                  {sourcePane}
                 </div>
               ) : (
                 <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3.5">
@@ -1381,11 +1413,6 @@ export function StudioPage() {
                         </option>
                       ))}
                     </select>
-                    {topic?.one_line_summary && (
-                      <p className="text-[12px] font-normal leading-[1.5] text-[#72706b]">
-                        {topic.one_line_summary}
-                      </p>
-                    )}
                     {topic?.why_worth_writing && (
                       <p className="rounded-[10px] border border-[#e5e3de] bg-[#f4f1ea]/70 px-3 py-2 text-[12px] leading-[1.5] text-[#72706b]">
                         切入参考：{topic.why_worth_writing}
@@ -1496,7 +1523,7 @@ export function StudioPage() {
                     <div className="flex items-center justify-between text-[12px] font-normal text-[#72706b]">
                       <span>已选素材</span>
                       <span className="font-medium tabular-nums text-[#27251e]">
-                        {selectedMaterialIds.length} / {availableMaterials.length} 条
+                        {eventId ? `${selectedCount} 篇报道` : `${selectedCount} / ${availableCount} 条`}
                       </span>
                     </div>
                     <Button
@@ -1669,20 +1696,7 @@ export function StudioPage() {
               </button>
             </div>
             <div className="min-h-0 flex-1">
-              <SourceTracePane
-                availableMaterials={availableMaterials}
-                linkedMaterialIds={linkedMaterialIds}
-                selectedMaterialIds={selectedMaterialIds}
-                citations={article?.citations ?? []}
-                activeRefIndex={activeRefIndex}
-                highlightToken={highlightToken}
-                embedded
-                loadingMaterialId={loadingMaterialId}
-                onExpandMaterial={(mat) => void handleExpandStudioMaterial(mat)}
-                onToggleMaterial={handleToggleMaterial}
-                onSelectLinkedOnly={handleSelectLinkedOnly}
-                onClearActiveRef={() => setActiveRefIndex(null)}
-              />
+              {sourcePane}
             </div>
           </div>
         </div>

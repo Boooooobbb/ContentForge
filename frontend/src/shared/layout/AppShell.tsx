@@ -100,9 +100,14 @@ export function AppShell({ children }: AppShellProps) {
   const isStudioFocus =
     isStudio && new URLSearchParams(location.search).get('focus') === '1';
 
-  const [railCollapsed, setRailCollapsed] = useState<boolean>(
+  const [savedCollapsed, setRailCollapsed] = useState<boolean>(
     readCachedSidebarCollapsed
   );
+  const [studioExpanded, setStudioExpanded] = useState(false);
+  const railCollapsed = isStudio ? !studioExpanded : savedCollapsed;
+  useEffect(() => {
+    if (!isStudio) setStudioExpanded(false);
+  }, [isStudio]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [health, setHealth] = useState<HealthState>({
     checking: true,
@@ -120,9 +125,13 @@ export function AppShell({ children }: AppShellProps) {
   const [targetError, setTargetError] = useState<string | null>(null);
 
   const toggleRailCollapsed = useCallback((nextCollapsed: boolean) => {
+    if (isStudio) {
+      setStudioExpanded(!nextCollapsed);
+      return;
+    }
     setRailCollapsed(nextCollapsed);
     writeCachedSidebarCollapsed(nextCollapsed);
-  }, []);
+  }, [isStudio]);
 
   const refreshHealth = useCallback(async () => {
     setHealth((prev) => ({ ...prev, checking: true }));

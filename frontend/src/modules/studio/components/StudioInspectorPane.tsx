@@ -155,16 +155,6 @@ export function StudioInspectorPane({
           <StudioAnnotationsPanel {...annotationPanel} />
         ) : !article ? (
           <div className="space-y-4">
-            <div className="rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5 text-[12px] font-normal leading-[1.6] text-[#72706b]">
-              在左侧选好话题、结构模板与事实素材并生成初稿后，这里将提供：
-              <ul className="mt-2 list-disc space-y-1 pl-4 text-[#72706b]">
-                <li>成稿 6 维质检与一键精修</li>
-                <li>3 版备选标题一键切换</li>
-                <li>文章大纲实时增删调整</li>
-                <li>补充观点微调 & 换模板重写</li>
-              </ul>
-            </div>
-
             {selectedTemplate && (
               <div className="space-y-3 rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5">
                 <div className="flex items-center justify-between gap-2">
