@@ -81,6 +81,19 @@ class Material(Base):
     )
 
 
+class HotRank(Base):
+    """Current AIHOT snapshot, independent of the original material source."""
+
+    __tablename__ = "aihot_ranks"
+
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), primary_key=True)
+    rank: Mapped[int] = mapped_column(Integer, primary_key=True)
+    material_id: Mapped[int] = mapped_column(ForeignKey("materials.id", ondelete="CASCADE"), index=True)
+    source_count: Mapped[int] = mapped_column(Integer)
+    latest: Mapped[str] = mapped_column(String(32))
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Template(Base):
     """Module 3: Reusable structural skeleton + IP-bound style constraints."""
 

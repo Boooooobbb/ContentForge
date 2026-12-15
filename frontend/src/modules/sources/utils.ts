@@ -3,6 +3,15 @@ import type { DedupReason, FetchMode, RecommendedFeedPreset } from './types';
 
 export const RECOMMENDED_RSS_PRESETS: RecommendedFeedPreset[] = [
   {
+    name: 'AIHOT · 热点榜 Top 10',
+    url: 'https://aihot.news/api/v1/agent/hot',
+    tags: ['AI', '热点榜'],
+    ip_topic: 'AI 提效实战派',
+    weight: 10,
+    fetch_interval_minutes: 60,
+    description: '按名次同步热点事件，显示信源数与最新进展时间',
+  },
+  {
     name: 'AIHOT · 数字生命卡兹克 AI 精选',
     url: 'https://aihot.news/feed/full.xml',
     tags: ['AI', '大模型', '快讯', '产品', '精选'],

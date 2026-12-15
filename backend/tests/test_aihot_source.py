@@ -14,8 +14,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.database import Base
 from app.core.models import RuntimeKV, Source
 from app.core.seed import (
+    AIHOT_HOT_URL,
     AIHOT_MIGRATION_KV_KEY,
     AIHOT_SOURCE_URL,
+    ensure_aihot_ranking,
     ensure_builtin_sources,
 )
 from app.modules.sources import web_extractor
@@ -120,7 +122,9 @@ def test_aihot_compressed_rss_is_requested_and_parsed(
     assert result["sample_items"][0]["title"] == "今日 AI 精选：模型、产品与论文"
 
 
-def test_new_workspace_has_no_sample_content(monkeypatch: pytest.MonkeyPatch, empty_db: Session) -> None:
+def test_new_workspace_has_no_sample_content(
+    monkeypatch: pytest.MonkeyPatch, empty_db: Session
+) -> None:
     from sqlalchemy.orm import sessionmaker
 
     from app.core import database
@@ -131,7 +135,74 @@ def test_new_workspace_has_no_sample_content(monkeypatch: pytest.MonkeyPatch, em
     monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
     monkeypatch.setattr(database, "_initialized", False)
     database.ensure_initialized()
-    assert empty_db.query(Source).one().url == AIHOT_SOURCE_URL
+    assert {s.url for s in empty_db.query(Source)} == {AIHOT_SOURCE_URL, AIHOT_HOT_URL}
     assert empty_db.query(Template).count() == 4
     for model in (Article, Material, TopicBriefing):
         assert empty_db.query(model).count() == 0
+
+
+def test_ranking_ingest_and_reorder(empty_db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core.models import Material
+    from app.modules.sources import aihot, service
+
+    ensure_aihot_ranking(empty_db)
+    ensure_aihot_ranking(empty_db)
+    source = empty_db.query(Source).one()
+    assert source.url == AIHOT_HOT_URL
+    source_id = source.id
+    monkeypatch.setattr(service.state_store, "record_source_fetch_result", lambda **kw: None)
+    db = empty_db
+    existing = Material(title="原始 RSS", content="原文", url="https://aihot.news/items/abc")
+    db.add(existing)
+    db.commit()
+    first = """# AIHOT 当前热点 Top 2
+第 1 名：[标题一](https://aihot.news/items/abc)
+   信源：A、B（2 个）· 最新进展 12-15 10:30
+第 2 名：[标题二](https://aihot.news/items/xyz)
+   信源：C（1 个）· 最新进展 12-15 10:20
+"""
+
+    def ingest(text: str) -> dict[str, Any]:
+        return service._ingest_source_fetch_result(
+            db,
+            source,
+            raw_items=aihot.parse_hot(text),
+            fetch_mode="live",
+            error_message=None,
+            http_meta={},
+            duration_ms=2,
+            scope="single",
+        )
+
+    assert ingest(first)["inserted_count"] == 1
+    rows = service.list_materials(db, source_id=source_id, include_content=False)
+    assert [row["aihot"]["rank"] for row in rows] == [1, 2]
+    assert rows[0]["id"] == existing.id
+    assert rows[0]["aihot"]["source_count"] == 2
+    assert existing.content == "原文"
+    assert (
+        ingest(first.replace("abc", "tmp").replace("xyz", "abc").replace("tmp", "xyz"))[
+            "inserted_count"
+        ]
+        == 0
+    )
+    assert service.get_material(db, existing.id)["aihot"]["rank"] == 2
+    assert db.query(Material).count() == 2
+    with pytest.raises(ValueError):
+        ingest(first.replace("Top 2", "Top 10"))
+    with pytest.raises(ValueError):
+        ingest(first.replace("https://aihot.news", "https://example.com"))
+    assert service.get_material(db, existing.id)["aihot"]["rank"] == 2
+
+    async def response(url: str, **kwargs: Any) -> tuple:
+        assert url == AIHOT_HOT_URL
+        assert "aihot-skill" in kwargs["user_agent"]
+        return url, "text/markdown", first, {}
+
+    monkeypatch.setattr(aihot, "_safe_http_get", response)
+    preview = asyncio.run(service.test_feed_endpoint(AIHOT_HOT_URL))
+    assert preview["reachable"] and preview["item_count"] == 2
+    db.delete(source)
+    db.commit()
+    ensure_aihot_ranking(db)
+    assert db.query(Source).count() == 0

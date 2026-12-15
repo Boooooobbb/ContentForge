@@ -19,6 +19,7 @@ from app.core.responses import (
     SourceType,
 )
 
+AIHOT_HOT_URL = "https://aihot.news/api/v1/agent/hot"
 AIHOT_SOURCE_URL = "https://aihot.news/feed/full.xml"
 AIHOT_MIGRATION_KV_KEY = "builtin_source_migrated:aihot_news_v1"
 DECONSTRUCT_PRESETS_MIGRATION_KV_KEY = "builtin_templates_migrated:deconstruct_presets_v1"
@@ -45,7 +46,7 @@ def ensure_builtin_sources(db: Session) -> bool:
 
     existing = (
         db.query(Source)
-        .filter(func.lower(Source.url).contains("aihot.news"))
+        .filter(func.lower(Source.url).contains("aihot.news/feed/"))
         .first()
     )
     inserted = existing is None
@@ -65,6 +66,23 @@ def ensure_builtin_sources(db: Session) -> bool:
         db.rollback()
         return False
     return inserted
+
+
+def ensure_aihot_ranking(db: Session) -> None:
+    key = "builtin_source_migrated:aihot_top_v1"
+    if db.get(RuntimeKV, key) is not None:
+        return
+    if not db.query(Source).filter(Source.url == AIHOT_HOT_URL).first():
+        db.add(Source(
+            name="AIHOT · 热点榜 Top 10", source_type=SourceType.RSS.value,
+            url=AIHOT_HOT_URL, fetch_interval_minutes=60, tags=["AI", "热点榜"],
+            ip_topic=settings.DEFAULT_IP_NAME, weight=10, is_active=True,
+        ))
+    db.add(RuntimeKV(key=key, value={"migrated": True}))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
 
 
 def seed_deconstruct_preset_templates(

@@ -99,11 +99,16 @@ def ensure_initialized() -> None:
         if _initialized:
             return
         init_db()
-        from app.core.seed import ensure_builtin_preset_templates, ensure_builtin_sources
+        from app.core.seed import (
+            ensure_aihot_ranking,
+            ensure_builtin_preset_templates,
+            ensure_builtin_sources,
+        )
 
         with SessionLocal() as db:
             try:
                 ensure_builtin_sources(db)
+                ensure_aihot_ranking(db)
                 ensure_builtin_preset_templates(db)
             except IntegrityError:
                 db.rollback()

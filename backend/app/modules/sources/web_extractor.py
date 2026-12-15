@@ -389,6 +389,7 @@ async def _safe_http_get(
     url: str,
     *,
     accept: str,
+    user_agent: str = BROWSER_USER_AGENT,
     etag: str | None = None,
     last_modified: str | None = None,
 ) -> tuple[str, str, str, dict[str, Any]]:
@@ -399,7 +400,7 @@ async def _safe_http_get(
     current_url = url.strip()
     timeout = httpx.Timeout(connect=5.0, read=12.0, write=5.0, pool=5.0)
     base_headers = {
-        "User-Agent": BROWSER_USER_AGENT,
+        "User-Agent": user_agent,
         "Accept": accept,
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         "Accept-Encoding": "gzip, deflate",

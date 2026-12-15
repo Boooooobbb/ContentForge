@@ -135,7 +135,7 @@ export interface FeedSampleItem {
 export interface TestFeedResult {
   reachable: boolean;
   feed_title: string;
-  feed_format: 'rss' | 'atom' | 'unknown';
+  feed_format: 'rss' | 'atom' | 'aihot' | 'unknown';
   item_count: number;
   sample_items: FeedSampleItem[];
   error: string | null;

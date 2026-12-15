@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.material_retention import MARKER, feed_key
 from app.core.models import (
+    HotRank,
     Material,
     RuntimeKV,
     Source,
@@ -31,7 +32,8 @@ from app.core.models import (
     today_str,
 )
 from app.core.responses import SourceType
-from app.modules.sources import state_store
+from app.core.seed import AIHOT_HOT_URL, AIHOT_SOURCE_URL
+from app.modules.sources import aihot, state_store
 from app.modules.sources.scheduler import compute_source_schedule, sources_scheduler
 from app.modules.sources.schemas import (
     ManualMaterialCreate,
@@ -242,11 +244,25 @@ def _serialize_material_row(row: Any) -> dict[str, Any]:
     }
 
 
+def _rankings(db: Session) -> dict[int, HotRank]:
+    return {rank.material_id: rank for rank in db.scalars(
+        select(HotRank).where(HotRank.synced_at >= pool_start())
+    )}
+
+
+def _with_rank(item: dict[str, Any], ranks: dict[int, HotRank]) -> dict[str, Any]:
+    rank = ranks.get(item["id"])
+    if rank:
+        item["aihot"] = {"rank": rank.rank, "source_count": rank.source_count,
+                         "latest": rank.latest, "synced_at": rank.synced_at.isoformat()}
+    return item
+
+
 def get_material(db: Session, material_id: int) -> dict[str, Any]:
     material = db.get(Material, material_id)
     if material is None:
         raise HTTPException(status_code=404, detail=f"原始素材 #{material_id} 不存在")
-    return serialize_material(material, include_content=True)
+    return _with_rank(serialize_material(material, include_content=True), _rankings(db))
 
 
 def _get_source_material_counts(db: Session) -> dict[int, int]:
@@ -260,6 +276,11 @@ def _get_source_material_counts(db: Session) -> dict[int, int]:
 
 
 def _get_single_source_material_count(db: Session, source_id: int) -> int:
+    src = db.get(Source, source_id)
+    if src and src.url == AIHOT_HOT_URL:
+        return int(db.scalar(select(func.count()).select_from(HotRank).where(
+            HotRank.source_id == source_id, HotRank.synced_at >= pool_start()
+        )) or 0)
     count = db.scalar(select(func.count(Material.id)).where(Material.source_id == source_id, Material.fetched_at >= pool_start()))
     return int(count or 0)
 
@@ -364,6 +385,9 @@ def list_sources(
         )
 
     counts_map = _get_source_material_counts(db)
+    for src in rows:
+        if src.url == AIHOT_HOT_URL:
+            counts_map[src.id] = _get_single_source_material_count(db, src.id)
     health_map = state_store.get_all_source_health(db=db)
     now = _utcnow()
     return [
@@ -410,6 +434,8 @@ def update_source(db: Session, source_id: int, payload: SourceUpdate) -> dict[st
         else:
             setattr(source, field, value)
 
+    if source.url != AIHOT_HOT_URL:
+        db.execute(delete(HotRank).where(HotRank.source_id == source.id))
     source.updated_at = _utcnow()
     db.commit()
     db.refresh(source)
@@ -462,6 +488,8 @@ async def _fetch_feed_items(
         return [], "failed", reason, {}
 
     try:
+        if url == AIHOT_HOT_URL:
+            return await aihot.fetch_hot(), "live", None, {}
         _, _, xml_text, http_meta = await _safe_http_get(
             url,
             accept="application/rss+xml,application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.5",
@@ -541,7 +569,13 @@ def _ingest_source_fetch_result(
     title_dedup_count = 0
     dedup_details: list[dict[str, Any]] = []
 
+    ranking = source.url == AIHOT_HOT_URL
+    ranked: list[tuple[Material, dict[str, Any]]] = []
     if raw_items:
+        if source.url in (AIHOT_HOT_URL, AIHOT_SOURCE_URL):
+            # Serialize concurrent AIHOT writes after the network requests have finished.
+            db.execute(select(Source.id).where(Source.url.in_([AIHOT_HOT_URL, AIHOT_SOURCE_URL]))
+                       .order_by(Source.id).with_for_update())
         start = pool_start(now)
         marker = db.get(RuntimeKV, MARKER)
         recent_keys = set(marker.value.get("recent", [])) if marker else set()
@@ -551,7 +585,7 @@ def _ingest_source_fetch_result(
             if published is not None:
                 if not start <= published < start + timedelta(days=1):
                     continue
-            elif feed_key(item.get("url") or "", item.get("title") or "") in recent_keys:
+            elif not ranking and feed_key(item.get("url") or "", item.get("title") or "") in recent_keys:
                 continue
             current_items.append(item)
         raw_items = current_items
@@ -582,13 +616,15 @@ def _ingest_source_fetch_result(
             url = (item.get("url") or "").strip()
             matched_mat, reason, similarity, matched_title = _find_duplicate_match(
                 db=db,
-                title=title,
+                title="" if ranking else title,
                 url=url,
                 recent_materials=recent_materials,
                 seen_url_map=seen_url_map,
                 seen_batch_titles=seen_batch_titles,
             )
             if reason is not None:
+                if ranking and matched_mat is not None:
+                    ranked.append((matched_mat, item))
                 if reason == "url":
                     url_dedup_count += 1
                 else:
@@ -629,12 +665,20 @@ def _ingest_source_fetch_result(
             )
             db.add(material)
             inserted_materials.append(material)
+            if ranking:
+                ranked.append((material, item))
             recent_materials.insert(0, material)
             if url_hash:
                 seen_url_map[url_hash] = (material, title)
             seen_batch_titles.append((normalize_title(title), material, title))
 
     if fetch_mode != "failed":
+        if ranked:
+            db.flush()
+            db.execute(delete(HotRank).where(HotRank.source_id == source.id))
+            for mat, item in ranked:
+                db.add(HotRank(source_id=source.id, material_id=mat.id, rank=item["rank"],
+                               source_count=item["source_count"], latest=item["latest"], synced_at=now))
         source.last_fetched_at = now
         source.updated_at = now
         db.commit()
@@ -1079,7 +1123,11 @@ def list_materials(
     if hours is not None:
         cutoff = max(cutoff, now - timedelta(hours=hours))
 
-    if not include_content and not has_tag_filter and not has_q_filter:
+    ranks = _rankings(db)
+    source = db.get(Source, source_id) if source_id is not None else None
+    hot_only = source is not None and source.url == AIHOT_HOT_URL
+
+    if not include_content and not has_tag_filter and not has_q_filter and not hot_only:
         proj_stmt = select(
             Material.id,
             Material.source_id,
@@ -1103,10 +1151,12 @@ def list_materials(
             .limit(limit)
         )
         proj_rows = list(db.execute(proj_stmt).all())
-        return [_serialize_material_row(row) for row in proj_rows]
+        return [_with_rank(_serialize_material_row(row), ranks) for row in proj_rows]
 
     stmt = select(Material)
-    if source_id is not None:
+    if hot_only:
+        stmt = stmt.where(Material.id.in_([mid for mid, rank in ranks.items() if rank.source_id == source_id]))
+    elif source_id is not None:
         stmt = stmt.where(Material.source_id == source_id)
     if only_manual:
         stmt = stmt.where(Material.is_manual.is_(True))
@@ -1114,6 +1164,8 @@ def list_materials(
         Material.fetched_at.desc(), Material.id.desc()
     )
     rows = list(db.scalars(stmt).all())
+    if hot_only:
+        rows.sort(key=lambda row: ranks[row.id].rank)
 
     if tag and tag.strip():
         target_tag = tag.strip().lower()
@@ -1136,7 +1188,7 @@ def list_materials(
         ]
 
     return [
-        serialize_material(row, include_content=include_content) for row in rows[:limit]
+        _with_rank(serialize_material(row, include_content=include_content), ranks) for row in rows[:limit]
     ]
 
 
@@ -1410,6 +1462,13 @@ def material_to_topic(db: Session, material_id: int) -> dict[str, Any]:
 
 
 async def test_feed_endpoint(url: str) -> dict[str, Any]:
+    if url.strip() == AIHOT_HOT_URL:
+        items, mode, error, _ = await _fetch_feed_items(Source(url=AIHOT_HOT_URL))
+        return {
+            "reachable": mode == "live", "feed_title": "AIHOT · 热点榜 Top 10",
+            "feed_format": "aihot", "item_count": len(items), "error": error,
+            "sample_items": [dict(item, published_at=None) for item in items[:3]],
+        }
     return await test_rss_feed(url)
 
 

@@ -26,6 +26,8 @@ interface MaterialPoolTabProps {
   onSourceFilterChange: (sourceId: string) => void;
   onTagChange: (tag: string) => void;
   onHoursChange: (hours: number | null) => void;
+  syncingHot: boolean;
+  onSyncHot: (source: EnrichedSource) => void;
   onResetFilters: () => void;
   onOpenManualModal: () => void;
   onExpandMaterial?: (material: Material) => void;
@@ -52,6 +54,8 @@ export function MaterialPoolTab({
   onSourceFilterChange,
   onTagChange,
   onHoursChange,
+  syncingHot,
+  onSyncHot,
   onResetFilters,
   onOpenManualModal,
   onExpandMaterial,
@@ -62,6 +66,8 @@ export function MaterialPoolTab({
 }: MaterialPoolTabProps) {
   const [expandedMaterialId, setExpandedMaterialId] = useState<number | null>(null);
 
+  const hotSource = allSources.find((source) => source.url === 'https://aihot.news/api/v1/agent/hot');
+  const showingHot = hotSource && sourceFilterId === String(hotSource.id);
   const hasActiveFilters = Boolean(
     searchQuery.trim() ||
       sourceFilterId !== 'all' ||
@@ -79,6 +85,34 @@ export function MaterialPoolTab({
 
   return (
     <div className="space-y-4">
+      {hotSource && (
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            aria-pressed={Boolean(showingHot)}
+            className="rounded-full border border-[#016a71] px-3 py-1.5 text-[13px] font-medium text-[#016a71] aria-pressed:bg-[#016a71] aria-pressed:text-white"
+            onClick={() => {
+              onResetFilters();
+              if (!showingHot) onSourceFilterChange(String(hotSource.id));
+            }}
+          >
+            AIHOT 热点榜
+          </button>
+          {showingHot && (
+            <Button size="xs" variant="outline" loading={syncingHot}
+              disabled={!hotSource.is_active || syncingHot} onClick={() => onSyncHot(hotSource)}>
+              同步榜单
+            </Button>
+          )}
+          {showingHot && (
+            <span className="text-[12px] text-[#72706b]">
+              {hotSource.last_fetched_at
+                ? "按榜单名次排列 · 上次同步 " + formatDateTime(hotSource.last_fetched_at)
+                : "点击同步榜单，获取当前热点"}
+            </span>
+          )}
+        </div>
+      )}
       <p className="text-[13px] text-[#72706b]">
         每天北京时间 00:00 清空素材池。未引用的往日素材会永久删除，选题和稿件已引用的素材仍可在原文中查看。
       </p>
@@ -203,6 +237,14 @@ export function MaterialPoolTab({
                   <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[#92918b]">
+                        {item.aihot && (
+                          <>
+                            <span className="rounded-md bg-[#e2f0ee] px-2 py-0.5 font-semibold text-[#016a71]">
+                              AIHOT 第 {item.aihot.rank} 名
+                            </span>
+                            <span>{item.aihot.source_count} 个信源 · 最新进展 {item.aihot.latest}（北京时间）</span>
+                          </>
+                        )}
                         <span className="font-medium text-[#72706b]">
                           {item.source_name || (item.is_manual ? '手动录入' : 'RSS 订阅')}
                         </span>

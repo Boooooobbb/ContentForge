@@ -1323,6 +1323,8 @@ export function SourcesPage() {
           onSourceFilterChange={setMaterialSourceFilterId}
           onTagChange={setMaterialTagFilter}
           onHoursChange={setMaterialHoursFilter}
+          syncingHot={fetchingSourceId !== null || fetchingAll || fetchingDue}
+          onSyncHot={(source) => void handleFetchSingle(source)}
           onResetFilters={handleResetMaterialFilters}
           onOpenManualModal={() => setManualModalOpen(true)}
           onExpandMaterial={(material) => void ensureMaterialFullContent(material)}

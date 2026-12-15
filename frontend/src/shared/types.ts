@@ -47,6 +47,7 @@ export interface SourcePayload {
 }
 
 export interface Material {
+  aihot?: { rank: number; source_count: number; latest: string; synced_at: string };
   id: number;
   source_id: number | null;
   title: string;

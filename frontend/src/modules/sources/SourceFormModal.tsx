@@ -300,7 +300,7 @@ export function SourceFormModal({
                         ? 'Atom Feed'
                         : feedTestResult.feed_format === 'rss'
                           ? 'RSS 2.0'
-                          : 'XML Feed'}
+                          : feedTestResult.feed_format === 'aihot' ? 'AIHOT 热点榜' : 'XML Feed'}
                     </Badge>
                     <Badge variant="slate">解析到 {feedTestResult.item_count} 条内容</Badge>
                   </div>
