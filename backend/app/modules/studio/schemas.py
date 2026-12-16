@@ -117,6 +117,7 @@ class StudioImageGenerateRequest(BaseModel):
     aspect_ratio: str = Field(default="16:9", max_length=32)
     usage: str = Field(default="inline", max_length=32)
     alt_text: str = Field(default="", max_length=120)
+    cover_icon_id: str | None = Field(default=None, pattern=r"^(skydive|[1-9][0-9]{4,11})$")
 
     @field_validator("prompt", "style", "aspect_ratio", "usage", "alt_text")
     @classmethod

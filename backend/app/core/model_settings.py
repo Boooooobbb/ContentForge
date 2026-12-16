@@ -122,11 +122,15 @@ async def _pin_public_host(request: httpx.Request) -> None:
     request.url = request.url.copy_with(host=str(min(ips, key=lambda ip: ip.version)))
 
 
+def public_https_client(timeout: float) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=timeout, trust_env=False, event_hooks={"request": [_pin_public_host]}
+    )
+
+
 def model_http_client(kind: str, timeout: float) -> httpx.AsyncClient:
     if active_provider(kind):
-        return httpx.AsyncClient(
-            timeout=timeout, trust_env=False, event_hooks={"request": [_pin_public_host]}
-        )
+        return public_https_client(timeout)
     return httpx.AsyncClient(timeout=timeout)
 
 

@@ -12,6 +12,7 @@ dependencies = [
     "httpx>=0.28.0",
     "psycopg[binary]>=3.2.0",
     "cryptography>=44",
+    "pillow>=13.0.0",
 ]
 
 [tool.vercel]

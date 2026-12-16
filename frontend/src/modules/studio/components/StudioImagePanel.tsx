@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { apiRequest } from '@/shared/api';
 import { ZoomImage } from '@/shared/components/ZoomImage';
 import {
   ArrowDownToLine,
@@ -6,14 +7,23 @@ import {
   Check,
   Copy,
   ImagePlus,
+  Search,
   Sparkles,
 } from 'lucide-react';
 import { Button, PillChip, SectionLabel } from '@/shared/components/ui';
 import type {
+  ProductIcon,
   StudioGeneratedImage,
   StudioImageConfig,
 } from '@/shared/types';
 import type { GenerateImagePayload } from '../api';
+
+type Candidate = ProductIcon & { preview: string };
+
+function suggestProduct(title: string) {
+  if (/\bskydive\b/i.test(title)) return 'Skydive';
+  return title.match(/\b(?:ChatGPT|Claude|Gemini|DeepSeek|Grok)\b/i)?.[0] ?? '';
+}
 
 interface StudioImagePanelProps {
   articleId: number | null;
@@ -59,6 +69,44 @@ export function StudioImagePanel({
   const [usage, setUsage] = useState<'cover' | 'inline' | 'diagram'>('inline');
   const [altText, setAltText] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [useIcon, setUseIcon] = useState(true);
+  const [product, setProduct] = useState('');
+  const [icons, setIcons] = useState<Candidate[]>([]);
+  const [selected, setSelected] = useState<Candidate>();
+  const [searching, setSearching] = useState(false);
+  const [notice, setNotice] = useState('');
+  const lookup = useRef<AbortController | null>(null);
+  const needsIcon = usage === 'cover' && useIcon;
+
+  function resetSearch(value: string) {
+    lookup.current?.abort();
+    setProduct(value);
+    setSelected(undefined);
+    setIcons([]);
+    setNotice('');
+    setSearching(false);
+  }
+
+  async function searchIcon(value: string) {
+    const name = value.trim();
+    resetSearch(name);
+    if (!name) return;
+    const controller = new AbortController();
+    lookup.current = controller;
+    setSearching(true);
+    try {
+      const items = await apiRequest<Candidate[]>('/studio/cover-icons?product=' + encodeURIComponent(name),
+        { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setIcons(items);
+      if (items.length === 1 && items[0].verified) setSelected(items[0]);
+      else setNotice(items.length ? '请核对发布者，再选择图标。' : '未找到图标，请换个产品名或关闭图标。');
+    } catch (err) {
+      if (!controller.signal.aborted) setNotice(err instanceof Error ? err.message : '图标搜索失败');
+    } finally {
+      if (!controller.signal.aborted) setSearching(false);
+    }
+  }
 
   const ratioOptions = imageConfig?.supported_ratios ?? DEFAULT_RATIOS;
   const styleOptions = imageConfig?.supported_styles ?? DEFAULT_STYLES;
@@ -68,6 +116,8 @@ export function StudioImagePanel({
     const cleanTitle = (draftTitle || 'AI 工作流实践').trim();
     const outlineCue = draftOutline.slice(0, 2).join('、') || '核心流程与方法';
     if (presetType === 'cover') {
+      setUseIcon(true);
+      void searchIcon(suggestProduct(cleanTitle));
       setUsage('cover');
       setAspectRatio('2.35:1');
       setStyle('editorial_minimal');
@@ -97,9 +147,10 @@ export function StudioImagePanel({
   };
 
   const handleSubmit = async () => {
-    if (!prompt.trim() || generating) return;
+    if (!prompt.trim() || generating || (needsIcon && !selected)) return;
     await onGenerateImage({
       article_id: articleId,
+      cover_icon_id: needsIcon ? selected?.id : undefined,
       prompt: prompt.trim(),
       style,
       aspect_ratio: aspectRatio,
@@ -156,9 +207,58 @@ export function StudioImagePanel({
           </button>
         </div>
 
+        {usage === 'cover' && (
+          <fieldset className="min-w-0 space-y-2 py-1" disabled={generating}>
+            <label className="flex items-center justify-between text-xs font-medium text-stone-700">
+              联网查找产品图标
+              <input type="checkbox" checked={useIcon} className="size-4 accent-[#016a71]"
+                onChange={e => setUseIcon(e.target.checked)} />
+            </label>
+            {useIcon && <>
+              <div className="flex items-center rounded-lg border border-stone-300 bg-white focus-within:border-teal-700">
+                <input value={product} aria-label="产品名" maxLength={64} placeholder="输入产品名，如 Skydive"
+                  className="min-w-0 flex-1 bg-transparent px-2.5 py-2 text-xs outline-none"
+                  onChange={e => resetSearch(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void searchIcon(product);
+                    }
+                  }} />
+                <button type="button" title="搜索图标" aria-label="搜索图标" disabled={searching || !product.trim()}
+                  onClick={() => void searchIcon(product)} className="p-2 text-teal-700 disabled:opacity-40">
+                  <Search size={16} />
+                </button>
+              </div>
+              {(notice || searching) && <p role="status" className="text-xs text-stone-500">
+                {searching ? '正在查找图标…' : notice}
+              </p>}
+              <div className="max-h-48 space-y-1 overflow-y-auto">
+                {icons.map(item => (
+                  <div key={item.id} className={'flex items-center gap-1 rounded-lg border px-2 ' +
+                    (selected?.id === item.id ? 'border-teal-600 bg-teal-50/60' : 'border-stone-200')}>
+                    <button type="button" aria-pressed={selected?.id === item.id}
+                      onClick={() => { setSelected(item); setNotice(''); }}
+                      className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left">
+                      <img src={item.preview} alt="" referrerPolicy="no-referrer" className="size-10 rounded-xl" />
+                      <span className="min-w-0 text-xs">
+                        <span className="block truncate font-medium" title={item.name}>{item.name}</span>
+                        <span className="block break-words text-[11px] text-stone-500">{item.publisher}</span>
+                      </span>
+                      {selected?.id === item.id && <Check size={14} className="shrink-0 text-teal-700" />}
+                    </button>
+                    <a href={item.source} target="_blank" rel="noreferrer" className="shrink-0 text-[11px] text-teal-700">
+                      {item.id === 'skydive' ? '官网' : '商店'} ↗
+                    </a>
+                  </div>
+                ))}
+              </div>
+              {selected && <p className="text-[11px] text-stone-500">AI 生成背景，原图标居中合成。</p>}
+            </>}
+          </fieldset>
+        )}
         <div className="space-y-1.5 pt-1">
           <SectionLabel>画面描述（Prompt）</SectionLabel>
-          <p className="text-xs leading-5 text-stone-500">文字生图不会检索官网。需要准确的图标或界面时，请在参考素材中选用原图。</p>
           <textarea
             rows={3}
             value={prompt}
@@ -218,12 +318,12 @@ export function StudioImagePanel({
           variant="primary"
           size="sm"
           loading={generating}
-          disabled={!prompt.trim()}
+          disabled={!prompt.trim() || (needsIcon && !selected)}
           icon={<Sparkles className="h-3.5 w-3.5" />}
           onClick={() => void handleSubmit()}
           className="w-full"
         >
-          生成配图
+          {needsIcon ? '生成图标封面' : '生成配图'}
         </Button>
       </div>
 
@@ -265,6 +365,8 @@ export function StudioImagePanel({
                     </span>
                   </div>
 
+                  {img.cover_icon && <a className="block text-xs text-teal-700" target="_blank" rel="noreferrer"
+                    href={img.cover_icon.source}>{img.cover_icon.name} · 图标来源 ↗</a>}
                   <p className="line-clamp-2 text-[11px] font-normal leading-[1.45] text-[#92918b]">
                     {img.prompt}
                   </p>

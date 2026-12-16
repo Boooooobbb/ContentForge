@@ -32,6 +32,7 @@ export async function fetchReportOriginals(article: Article): Promise<ReportOrig
 
 export interface GenerateImagePayload {
   article_id?: number | null;
+  cover_icon_id?: string;
   prompt: string;
   style: string;
   aspect_ratio: string;

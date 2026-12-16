@@ -405,7 +405,16 @@ export interface StudioImageConfig {
   supported_styles: Array<{ value: string; label: string }>;
 }
 
+export interface ProductIcon {
+  id: string;
+  name: string;
+  publisher: string;
+  verified: boolean;
+  source: string;
+}
+
 export interface StudioGeneratedImage {
+  cover_icon?: ProductIcon;
   id: string;
   article_id?: number | null;
   provider: string;

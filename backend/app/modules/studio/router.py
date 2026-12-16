@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.core.image_gen import decode_image, get_image_config_status
 from app.core.models import RuntimeKV
 from app.core.responses import ok
-from app.modules.studio import service
+from app.modules.studio import cover_icons, service
 from app.modules.studio.schemas import (
     StudioAnnotationApplyAllRequest,
     StudioAnnotationApplyRequest,
@@ -129,6 +129,13 @@ def export_wechat(
 ) -> dict[str, Any]:
     """Export article Markdown as WeChat Official Account inline-styled HTML and plain text."""
     return ok(service.export_article_wechat(db, article_id))
+
+
+@router.get("/cover-icons")
+async def search_cover_icons(
+    product: Annotated[str, Query(min_length=1, max_length=64)],
+) -> dict[str, Any]:
+    return ok(await cover_icons.search(product))
 
 
 @router.get("/image-config")

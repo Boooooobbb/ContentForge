@@ -42,6 +42,7 @@ from app.core.models import (
 from app.core.prompts import PROMPT_PRESETS_META
 from app.core.responses import ArticleStatus, TemplateStatus, TopicStatus
 from app.modules.sources.service import serialize_material, serialize_material_row
+from app.modules.studio import cover_icons
 from app.modules.studio.report_images import (
     ReportImage,
     insert_images,
@@ -1460,13 +1461,31 @@ async def generate_studio_image(
         raise HTTPException(status_code=404, detail=f"稿件 #{payload.article_id} 不存在")
 
     client = get_image_generator_client()
+    prompt = payload.prompt
+    if payload.cover_icon_id:
+        if payload.usage != "cover":
+            raise HTTPException(400, "产品图标仅用于封面。")
+        # Fetch before billing. Only the background is generated, never the verified mark.
+        source, icon = await cover_icons.prepare(payload.cover_icon_id)
+        prompt = (
+            "只生成封面背景，以下文字仅提供主题和氛围。"
+            f"主题素材：{payload.prompt}\n"
+            f"前景图标的主色为 {cover_icons.palette(icon)}，以这些色彩点缀背景，保持明暗对比。"
+            "产品图标将由排版程序另行叠加。画面中心留出低对比的干净空间，"
+            "视觉元素分布在左右两侧，重点保持在中间横带。"
+            "不要绘制任何图标、Logo、文字、字母、应用界面、边框或占位框。"
+        )
     result = await client.generate_image(
-        prompt=payload.prompt,
+        prompt=prompt,
         style=payload.style,
         aspect_ratio=payload.aspect_ratio,
         usage=payload.usage,
-        alt_text=payload.alt_text,
+        alt_text=payload.alt_text or payload.prompt[:80],
     )
+    if payload.cover_icon_id:
+        await cover_icons.compose(result, icon)
+        result["prompt"] = payload.prompt
+        result["cover_icon"] = source
     result["article_id"] = payload.article_id
 
     if payload.article_id is not None:
