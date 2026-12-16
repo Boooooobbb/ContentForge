@@ -1,4 +1,4 @@
-"""Browser-specific OpenAI-compatible providers. Never mutate deployment settings."""
+"""Browser overrides and fixed server-side OpenAI Next defaults."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import RuntimeKV
 from app.core.responses import ok
@@ -27,6 +28,8 @@ from app.core.responses import ok
 _COOKIE_AGE = 180 * 86400
 _KEY = "model_cookie_key_v1"
 _LABELS = {"writing": "写作", "image": "生图"}
+_DEFAULT_URL = "https://api.openai-next.com/v1"
+_DEFAULT_MODELS = {"writing": "gpt-6.3-astra", "image": "gpt-image-2.6"}
 DbSession = Annotated[Session, Depends(get_db)]
 
 
@@ -42,6 +45,15 @@ _current: ContextVar[dict[str, Provider] | None] = ContextVar("model_settings", 
 
 def custom_provider(kind: str) -> Provider | None:
     return (_current.get() or {}).get(kind)
+
+
+def _default_provider(kind: str) -> Provider | None:
+    key = settings.OPENAI_NEXT_API_KEY.get_secret_value().strip()
+    return Provider(_DEFAULT_URL, _DEFAULT_MODELS[kind], key) if key else None
+
+
+def active_provider(kind: str) -> Provider | None:
+    return custom_provider(kind) or _default_provider(kind)
 
 
 @lru_cache(maxsize=8)
@@ -85,7 +97,7 @@ def _read(request: Request, db: DbSession) -> dict[str, Provider]:
 async def use_providers(
     response: Response, providers: Annotated[dict[str, Provider], Depends(_read)]
 ) -> AsyncIterator[None]:
-    if providers:
+    if providers or settings.OPENAI_NEXT_API_KEY:
         response.headers["Cache-Control"] = "private, no-store"
     token = _current.set(providers)
     try:
@@ -111,7 +123,7 @@ async def _pin_public_host(request: httpx.Request) -> None:
 
 
 def model_http_client(kind: str, timeout: float) -> httpx.AsyncClient:
-    if custom_provider(kind):
+    if active_provider(kind):
         return httpx.AsyncClient(
             timeout=timeout, trust_env=False, event_hooks={"request": [_pin_public_host]}
         )
@@ -152,6 +164,7 @@ def _validate(kind: str, data: Any) -> Provider:
             raise HTTPException(400, f"{label} API 仅支持公网地址。")
     if not model or len(model.encode()) > 160 or not model.isprintable():
         raise HTTPException(400, f"请填写有效的{label}模型名。")
+    # Never inherit the site key when a client supplies a model or destination.
     previous = custom_provider(kind)
     if not key and previous and previous.base_url == base:
         key = previous.api_key
@@ -166,7 +179,13 @@ router = APIRouter(dependencies=[Depends(use_providers)])
 @router.get("/models")
 def read_models(response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "private, no-store"
-    result = {}
+    result = {
+        "defaults": {
+            "base_url": _DEFAULT_URL,
+            **_DEFAULT_MODELS,
+            "configured": _default_provider("writing") is not None,
+        }
+    }
     for kind in _LABELS:
         custom = custom_provider(kind)
         result[kind] = {
@@ -194,7 +213,10 @@ async def test_model(kind: str, request: Request, response: Response) -> dict[st
 
     if kind not in _LABELS:
         raise HTTPException(404, "未知的 API 类型。")
-    candidate = _validate(kind, await _read_json(request))
+    data = await _read_json(request)
+    candidate = _default_provider(kind) if data is None else _validate(kind, data)
+    if candidate is None:
+        raise HTTPException(503, "站点尚未配置默认 API。")
     response.headers["Cache-Control"] = "private, no-store"
     token = _current.set({kind: candidate})
     try:

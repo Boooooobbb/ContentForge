@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import ensure_initialized
 from app.core.image_gen import get_image_config_status
-from app.core.model_settings import custom_provider, use_providers
+from app.core.model_settings import active_provider, use_providers
 from app.core.model_settings import router as settings_router
 from app.core.responses import ok
 from app.modules.articles.router import router as articles_router
@@ -48,14 +48,14 @@ app.add_middleware(
 @app.get("/api/v1/health", tags=["System"], dependencies=[Depends(use_providers)])
 def health_check() -> dict[str, Any]:
     """Liveness and runtime mode probe."""
-    custom = custom_provider("writing")
+    writing = active_provider("writing")
     image_status = get_image_config_status()
     return ok(
         {
             "status": "ok",
-            "llm_mode": "openai" if custom else "unconfigured",
-            "llm_model": custom.model if custom else None,
-            "llm_configured": bool(custom),
+            "llm_mode": "openai" if writing else "unconfigured",
+            "llm_model": writing.model if writing else None,
+            "llm_configured": bool(writing),
             "image_mode": image_status["mode"],
             "image_configured": image_status["configured"],
             "database": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgres",

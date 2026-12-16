@@ -21,7 +21,7 @@ from app.core.draft_quality import (
     evaluate_draft_quality,
     strip_invalid_citations,
 )
-from app.core.model_settings import custom_provider, model_http_client
+from app.core.model_settings import active_provider, model_http_client
 from app.core.prompts import (
     VARIANT_BLUEPRINTS,
     build_deconstruct_article_prompt,
@@ -948,7 +948,7 @@ class OpenAICompatibleLLMClient(LLMClient):
 
 
 def get_llm_client() -> OpenAICompatibleLLMClient:
-    provider = custom_provider("writing")
+    provider = active_provider("writing")
     if not provider:
         raise HTTPException(503, "请先在侧栏设置中配置写作 API。")
     return OpenAICompatibleLLMClient(

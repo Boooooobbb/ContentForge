@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sample_data import seed_database
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
@@ -69,10 +70,12 @@ def client(tmp_path: Path) -> Generator[TestClient, None, None]:
 def isolated_services(monkeypatch: pytest.MonkeyPatch) -> None:
     from fake_llm import MockLLMClient
 
+    from app.core.config import settings
     from app.modules.sources import service as sources
     from app.modules.studio import service as studio
     from app.modules.templates import service as templates
 
+    monkeypatch.setattr(settings, "OPENAI_NEXT_API_KEY", SecretStr(""))
     for module in (studio, templates):
         monkeypatch.setattr(module, "get_llm_client", MockLLMClient)
     monkeypatch.setattr(studio, "_BUILTIN_DRAFT_METHODS", (*studio._BUILTIN_DRAFT_METHODS, MockLLMClient.generate_draft))

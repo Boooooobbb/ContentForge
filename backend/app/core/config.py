@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -45,6 +45,7 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "ContentForge API"
     DATABASE_URL: str = Field(default_factory=_resolve_default_database_url)
+    OPENAI_NEXT_API_KEY: SecretStr = SecretStr("")
     LLM_TIMEOUT_SECONDS: float = 120.0
     IMAGE_TIMEOUT_SECONDS: float = 90.0
     CRON_SECRET: str = ""

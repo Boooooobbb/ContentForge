@@ -1,4 +1,4 @@
-"""Model settings must be scoped to the browser, including during generation."""
+"""Browser overrides and fixed site models must keep credentials separate."""
 
 import json
 import socket
@@ -6,8 +6,10 @@ import socket
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.core import llm
+from app.core.config import settings
 from app.main import app
 from app.modules.templates import service
 
@@ -22,7 +24,9 @@ IMAGE = {
 
 def test_independent_browser_settings(client: TestClient):
     before = client.get(URL).json()
-    assert before["data"] == {k: {"base_url": "", "model": ""} for k in ("writing", "image")}
+    assert before["data"]["defaults"]["configured"] is False
+    for kind in ("writing", "image"):
+        assert before["data"][kind] == {"base_url": "", "model": ""}
     assert client.get("/api/v1/health").json()["data"]["llm_configured"] is False
     assert client.get("/api/v1/studio/image-config").json()["data"]["configured"] is False
     saved = client.patch(URL, json={"writing": TEXT, "image": IMAGE})
@@ -46,6 +50,64 @@ def test_independent_browser_settings(client: TestClient):
     assert client.get("/api/v1/studio/image-config").json()["data"]["model"] == "painter"
     assert client.patch(URL, json={"image": None}).is_success
     assert client.get(URL).json() == before
+
+
+def test_site_models_are_fixed_and_overrides_are_independent(client: TestClient, monkeypatch):
+    monkeypatch.setattr(settings, "OPENAI_NEXT_API_KEY", SecretStr("test-site-key"))
+    monkeypatch.setattr(service, "get_llm_client", llm.get_llm_client)
+    calls = []
+
+    async def send(self, request):
+        calls.append((
+            request.headers["host"], request.url.path,
+            json.loads(request.content)["model"], request.headers["authorization"],
+        ))
+        if request.url.path.endswith("/generations"):
+            return httpx.Response(200, json={"data": [{"url": "https://images.example/ok.png"}]})
+        content = {"suggested_name": "测试", "title_formulas": ["标题"],
+                   "opening_hook": "开头", "argument_slots": ["论点"]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(content)}}]})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setattr(
+        socket, "getaddrinfo",
+        lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443))],
+    )
+    current = client.get(URL)
+    assert current.json()["data"]["defaults"] == {
+        "configured": True, "base_url": "https://api.openai-next.com/v1",
+        "writing": "gpt-6.3-astra", "image": "gpt-image-2.6",
+    }
+    assert "test-site-key" not in current.text and "set-cookie" not in current.headers
+    health = client.get("/api/v1/health").json()["data"]
+    assert health["llm_model"] == "gpt-6.3-astra" and health["image_configured"]
+    for base in (TEXT["base_url"], "https://api.openai-next.com/v1"):
+        forged = {"base_url": base, "model": "another-model", "api_key": ""}
+        assert client.patch(URL, json={"writing": forged}).status_code == 400
+        assert client.post(f"{URL}/image/test", json=forged).status_code == 400
+    assert not calls
+    assert client.post(
+        "/api/v1/templates/extract", json={"category": "deep_dive", "sample_articles": ["测试样文"]}
+    ).is_success
+    assert client.post("/api/v1/studio/generate-image", json={"prompt": "测试"}).is_success
+    assert client.patch(URL, json={"writing": TEXT}).is_success
+    assert client.get("/api/v1/health").json()["data"]["llm_model"] == "writer"
+    assert client.get("/api/v1/studio/image-config").json()["data"]["model"] == "gpt-image-2.6"
+    assert client.post(f"{URL}/writing/test", json={**TEXT, "api_key": ""}).is_success
+    for kind in ("writing", "image"):
+        response = client.post(f"{URL}/{kind}/test", content="null",
+                               headers={"content-type": "application/json"})
+        assert response.is_success and "test-site-key" not in response.text
+    assert client.get(URL).json()["data"]["writing"]["model"] == "writer"
+    assert client.patch(URL, json={"writing": None}).is_success
+    assert client.get("/api/v1/health").json()["data"]["llm_model"] == "gpt-6.3-astra"
+    site = [
+        ("api.openai-next.com", "/v1/chat/completions", "gpt-6.3-astra", "Bearer test-site-key"),
+        ("api.openai-next.com", "/v1/images/generations", "gpt-image-2.6", "Bearer test-site-key"),
+    ]
+    assert calls == site + [
+        ("writer.example", "/v1/chat/completions", "writer", "Bearer test-text-key")
+    ] + site
 
 
 def test_changes_require_own_key_and_are_atomic(client: TestClient):

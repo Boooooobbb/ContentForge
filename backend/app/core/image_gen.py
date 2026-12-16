@@ -1,4 +1,4 @@
-"""OpenAI-compatible image generation with browser-supplied credentials."""
+"""OpenAI-compatible image generation with per-request provider selection."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.core.config import settings
-from app.core.model_settings import custom_provider, model_http_client
+from app.core.model_settings import active_provider, model_http_client
 
 SUPPORTED_IMAGE_RATIOS: dict[str, dict[str, Any]] = {
     "2.35:1": {
@@ -219,7 +219,7 @@ class OpenAICompatibleImageClient:
 
 def get_image_config_status() -> dict[str, Any]:
     """Return non-secret image generation mode & supported presets."""
-    provider = custom_provider("image")
+    provider = active_provider("image")
     return {
         "mode": "openai_compatible" if provider else "unconfigured",
         "configured": provider is not None,
@@ -234,7 +234,7 @@ def get_image_config_status() -> dict[str, Any]:
 
 
 def get_image_generator_client() -> OpenAICompatibleImageClient:
-    provider = custom_provider("image")
+    provider = active_provider("image")
     if provider:
         return OpenAICompatibleImageClient(
             api_key=provider.api_key,
