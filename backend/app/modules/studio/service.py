@@ -42,7 +42,13 @@ from app.core.models import (
 from app.core.prompts import PROMPT_PRESETS_META
 from app.core.responses import ArticleStatus, TemplateStatus, TopicStatus
 from app.modules.sources.service import serialize_material, serialize_material_row
-from app.modules.studio.report_images import ReportImage, insert_images, selected_images
+from app.modules.studio.report_images import (
+    ReportImage,
+    insert_images,
+    layout_selected_images,
+    selected_images,
+    vision_parts,
+)
 from app.modules.studio.schemas import (
     StudioAnnotationApplyAllRequest,
     StudioAnnotationApplyRequest,
@@ -457,6 +463,8 @@ async def _generate_variants(
     accepts_kwargs = any(
         param.kind == inspect.Parameter.VAR_KEYWORD for param in parameters.values()
     )
+    if images and not automatic_images and ("image_parts" in parameters or accepts_kwargs):
+        args["image_parts"] = await vision_parts(images, materials)
     for name, value in {"length_preset": length_preset, "style_preset": style_preset}.items():
         param = parameters.get(name)
         if accepts_kwargs or (
@@ -501,9 +509,14 @@ async def _generate_variants(
                 variant, template, personal_viewpoint, length_preset
             )
         )
-        variant["content_markdown"] = insert_images(
-            variant["content_markdown"], variant["citations"], images, automatic=automatic_images
-        )
+        if images and not automatic_images:
+            variant["content_markdown"], variant["fallback_image_count"] = layout_selected_images(
+                variant["content_markdown"], variant["citations"], images
+            )
+        else:
+            variant["content_markdown"] = insert_images(
+                variant["content_markdown"], variant["citations"], images, automatic=True
+            )
         variant["title"] = without_sources(variant["title"])
         for field in ("title_options", "outline"):
             variant[field] = [without_sources(item) for item in variant[field]]

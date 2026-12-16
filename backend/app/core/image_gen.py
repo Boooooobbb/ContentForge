@@ -80,13 +80,20 @@ def decode_image(encoded: str) -> tuple[str, bytes]:
         data = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise HTTPException(502, "生图接口返回的图片编码无效。") from exc
+    mime = image_mime(data)
+    if not mime:
+        raise HTTPException(502, "生图接口未返回 PNG、JPEG 或 WebP 图片。")
+    return mime, data
+
+
+def image_mime(data: bytes | bytearray) -> str | None:
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png", data
+        return "image/png"
     if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg", data
+        return "image/jpeg"
     if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
-        return "image/webp", data
-    raise HTTPException(502, "生图接口未返回 PNG、JPEG 或 WebP 图片。")
+        return "image/webp"
+    return None
 
 
 def _normalize_images_endpoint(base_url: str) -> str:

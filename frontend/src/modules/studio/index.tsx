@@ -505,11 +505,13 @@ export function StudioPage() {
   const selectedCount = eventId ? timeline.keys.length || citedIds.length : selectedMaterialIds.length;
   const availableCount = eventId ? timeline.story?.reports.length ?? 0 : availableMaterials.length;
   const reportImageIds = timeline.images.map(image => image.id);
-  const imageFeedback = (markdown: string) => {
+  const imageFeedback = (result: Article) => {
     if (!eventId) return '';
-    const count = markdown.match(/^!\[[^\]]*\]\(\S+\)$/gm)?.length ?? 0;
+    const count = result.content_markdown.match(/^!\[[^\]]*\]\(\S+\)$/gm)?.length ?? 0;
+    const fallback = result.draft_variants?.find(v => v.id === result.selected_variant_id)?.fallback_image_count;
+    if (fallback) return '已插入 ' + count + ' 张原图，其中 ' + fallback + ' 张由系统补排。';
     return count
-      ? '当前方案已' + (reportImageIds.length ? '插入手选原图 ' : '自动配图 ') + count + ' 张。'
+      ? '当前方案已' + (reportImageIds.length ? '由写作模型排版原图 ' : '自动配图 ') + count + ' 张。'
       : '当前方案未匹配到合适的报道原图。';
   };
   const resolveMaterialIds = async () => {
@@ -588,7 +590,7 @@ export function StudioPage() {
       setMobilePane('center');
       setFeedback({
         variant: 'success',
-        message: `已生成 ${res.data.draft_variants?.length || 1} 套初稿方案（v${res.data.generation_count}）。` + imageFeedback(res.data.content_markdown),
+        message: `已生成 ${res.data.draft_variants?.length || 1} 套初稿方案（v${res.data.generation_count}）。` + imageFeedback(res.data),
       });
     } catch (err) {
       if (!isCurrentMutation()) return;
@@ -635,7 +637,7 @@ export function StudioPage() {
         variant: 'success',
         message: (instruction
           ? `已按补充指令重新起草，当前为 v${res.data.generation_count}。`
-          : `已切换模板「${targetTemplate?.name ?? ''}」重写初稿，当前为 v${res.data.generation_count}。`) + imageFeedback(res.data.content_markdown),
+          : `已切换模板「${targetTemplate?.name ?? ''}」重写初稿，当前为 v${res.data.generation_count}。`) + imageFeedback(res.data),
       });
     } catch (err) {
       if (!isCurrentMutation()) return;

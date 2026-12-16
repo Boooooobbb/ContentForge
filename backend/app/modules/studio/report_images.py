@@ -1,16 +1,20 @@
 """Match AIHOT illustrations to prose before removing internal evidence markers."""
 
+import asyncio
+import base64
 import re
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+import httpx
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.draft_quality import strip_trace_footer, without_sources
+from app.core.image_gen import image_mime
 from app.core.models import Material, ReportImages
 
 
@@ -20,6 +24,7 @@ class ReportImage:
     title: str
     url: str
     alt: str = ""
+    thumbnail: str = ""
 
 
 def selected_images(
@@ -37,11 +42,90 @@ def selected_images(
                 # Existing drafts stored only the original URL, without AIHOT's alt text.
                 info = {"url": value} if isinstance(value, str) else value
                 available[key] = ReportImage(
-                    report.id, report.title, info["url"], info.get("alt", "")
+                    report.id, report.title, info["url"], info.get("alt", ""), info.get("thumbnail", "")
                 )
     if any(key not in available for key in image_ids):
         raise HTTPException(409, "所选图片已变化，请在参考素材中重新选图。")
-    return [available[key] for key in image_ids] if image_ids else list(available.values())
+    if not image_ids:
+        return list(available.values())
+    unique = {}
+    for key in image_ids:
+        image = available[key]
+        unique.setdefault(image.url, image)
+    return list(unique.values())
+
+
+async def vision_parts(images: list[ReportImage], materials: list[Material]) -> list[dict[str, Any]]:
+    """Fetch the signed AIHOT previews once for all variants. Never fetch arbitrary origins."""
+    if not images:
+        return []
+    refs = {m.id: i for i, m in enumerate(materials, 1)}
+    limit = asyncio.Semaphore(4)
+    # Keep the inline payload bounded even with twelve picks and three parallel drafts.
+    per_image = min(3_000_000, 9_000_000 // len(images))
+
+    async def load(image: ReportImage) -> str:
+        if not image.thumbnail.startswith("https://aihot.news/api/img-proxy?"):
+            return image.url
+        try:
+            async with limit, asyncio.timeout(8), client.stream("GET", image.thumbnail) as resp:
+                resp.raise_for_status()
+                data = bytearray()
+                async for chunk in resp.aiter_bytes(chunk_size=65536):
+                    if len(data) + len(chunk) > per_image:
+                        return image.url
+                    data.extend(chunk)
+                mime = image_mime(data)
+                if not mime:
+                    return image.url
+                return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+        except (httpx.HTTPError, TimeoutError):
+            # A stale proxy link can still have a working original at the publisher.
+            return image.url
+
+    async with httpx.AsyncClient(follow_redirects=False, timeout=6) as client:
+        urls = await asyncio.gather(*(load(image) for image in images))
+    parts = []
+    for i, (image, url) in enumerate(zip(images, urls, strict=True), 1):
+        label = f"配图标记 {{{{CF_IMAGE_{i}}}}}，来自素材 {refs[image.material_id]}"
+        parts.append({"type": "text", "text": label})
+        parts.append({"type": "image_url", "image_url": {"url": url}})
+    return parts
+
+
+_MARKER = re.compile(r"\{\{\s*CF_IMAGE_(\d{1,6})\s*\}\}", re.IGNORECASE)
+_MODEL_IMAGE = re.compile(r"!\[[^\]\n]*\]\([^\n)]*\)|<img\b[^>]*>", re.IGNORECASE)
+
+
+def layout_selected_images(
+    markdown: str, citations: list[dict[str, Any]], images: list[ReportImage]
+) -> tuple[str, int]:
+    """Resolve model positions to trusted originals. Match only omitted images locally."""
+    used: set[int] = set()
+    fence = ""
+    lines = []
+    for line in strip_trace_footer(markdown).splitlines():
+        code = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if fence or code:
+            if code and (not fence or code[1].startswith(fence)):
+                fence = "" if fence else code[1]
+            lines.append(_MARKER.sub("", line))
+            continue
+        line = _MODEL_IMAGE.sub("", line)
+        markers = _MARKER.findall(line)
+        text = _MARKER.sub("", line).rstrip() if markers else line
+        if text or (not markers and (not lines or lines[-1])):
+            lines.append(text)
+        for marker in markers:
+            index = int(marker) - 1
+            if 0 <= index < len(images) and index not in used:
+                used.add(index)
+                if lines and lines[-1]:
+                    lines.append("")
+                lines.extend([f"![]({images[index].url})", ""])
+    missing = [img for i, img in enumerate(images) if i not in used]
+    body = "\n".join(lines).strip()
+    return insert_images(body, citations, missing), len(missing)
 
 
 def _terms(text: str) -> set[str]:

@@ -158,6 +158,7 @@ export function StudioImagePanel({
 
         <div className="space-y-1.5 pt-1">
           <SectionLabel>画面描述（Prompt）</SectionLabel>
+          <p className="text-xs leading-5 text-stone-500">文字生图不会检索官网。需要准确的图标或界面时，请在参考素材中选用原图。</p>
           <textarea
             rows={3}
             value={prompt}

@@ -319,6 +319,7 @@ export interface DraftEditorialPlan {
 
 export interface DraftVariant {
   id: string;
+  fallback_image_count?: number;
   label: string;
   angle_summary: string;
   title: string;

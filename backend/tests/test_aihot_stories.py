@@ -1,13 +1,18 @@
 import asyncio
+import json
+import socket
 from contextlib import contextmanager
 
+import httpx
 import pytest
 
+from app.core import llm
 from app.core.database import get_db
 from app.core.models import Material, ReportImages
 from app.main import app
 from app.modules.sources import stories
-from app.modules.studio.report_images import ReportImage, insert_images
+from app.modules.studio import service
+from app.modules.studio.report_images import ReportImage, insert_images, layout_selected_images
 
 
 @pytest.fixture(autouse=True)
@@ -166,6 +171,96 @@ def test_manual_images_follow_cited_paragraphs_and_hide_sources():
     assert body.index("第一段") < body.index("1.png") < body.index("第二段") < body.index("2.png")
     assert "[2]" not in body and "参考来源" not in body
     assert "1.png" in insert_images(text, [], images[:1])
+
+
+def test_vision_uses_only_picks_once_and_honors_each_variant(client, monkeypatch):
+    monkeypatch.setattr(service, "get_llm_client", llm.get_llm_client)
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        report = Material(url="https://example.org/story", title="新闻", source_name="示例",
+                          tags=["AIHOT 报道"], content="实测数据与新版界面")
+        db.add(report)
+        db.flush()
+        mid = report.id
+        db.add(ReportImages(material_id=mid, report_url=report.url, images={
+            k * 64: {"url": f"https://example.org/{k}.png",
+                     "thumbnail": f"https://aihot.news/api/img-proxy?u={k}"}
+            for k in "abc"
+        }))
+        db.commit()
+
+    downloads, requests = [], []
+    reject = False
+
+    async def send(self, request):
+        if request.method == "GET":
+            assert "authorization" not in request.headers
+            downloads.append(request.url.params["u"])
+            if request.url.params["u"] == "b":
+                return httpx.Response(403)
+            return httpx.Response(200, content=b"\x89PNG\r\n\x1a\n")
+        messages = json.loads(request.content)["messages"]
+        requests.append(messages)
+        if reject:
+            return httpx.Response(400)
+        content = messages[-1]["content"]
+        text = content if isinstance(content, str) else content[0]["text"]
+        slot = json.loads(text)["variant_id"]
+        a, b = "{{CF_IMAGE_1}}", "{{CF_IMAGE_2}}"
+        if slot == "var_2":
+            a, b = b, a
+        body = f"{slot} 开头[1]\n\n{a}\n\n第二段\n\n{b}\n\n结尾"
+        if isinstance(content, str):
+            body = "无选图"
+        draft = {"title_options": ["测试"], "outline": ["要点"], "content_markdown": body}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(draft)}}]})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443))
+    ])
+    assert client.patch("/api/v1/settings/models", json={"writing": {
+        "base_url": "https://writer.example/v1", "model": "vision", "api_key": "test"
+    }}).is_success
+    payload = {"topic_id": 1, "template_id": 1, "material_ids": [mid],
+               "report_image_ids": [k * 64 for k in "aab"]}
+    result = client.post("/api/v1/studio/generate", json=payload)
+    assert result.is_success, result.text
+    article = result.json()["data"]
+    assert len(requests) == len(article["draft_variants"]) == 3
+    assert sorted(downloads) == ["a", "b"]
+    for messages, draft in zip(requests, article["draft_variants"], strict=True):
+        assert "原图排版" in messages[0]["content"]
+        parts = messages[1]["content"]
+        assert len(parts) == 5 and "{{CF_IMAGE_1}}" in parts[1]["text"]
+        assert parts[2]["image_url"]["url"].startswith("data:image/png;base64,")
+        assert parts[4]["image_url"]["url"] == "https://example.org/b.png"
+        body = draft["content_markdown"]
+        assert draft["fallback_image_count"] == 0 and "CF_IMAGE" not in body
+        first, second = ("b.png", "a.png") if draft["id"] == "var_2" else ("a.png", "b.png")
+        assert body.index(first) < body.index("第二段") < body.index(second)
+        assert "c.png" not in body and "data:image" not in body
+    path = f"/api/v1/studio/articles/{article['id']}/regenerate"
+    payload["variant_count"] = 1
+    reject = True
+    failed = client.post(path, json=payload)
+    assert failed.status_code == 502 and "图片输入" in failed.text and len(requests) == 4
+    reject = False
+    assert client.post(path, json=payload).is_success
+    assert len(requests[-1][1]["content"]) == 5
+    downloads.clear()
+    assert client.post(path, json={**payload, "report_image_ids": []}).is_success
+    assert not downloads and isinstance(requests[-1][1]["content"], str)
+
+
+def test_missing_and_duplicate_image_positions():
+    images = [ReportImage(1, "", f"https://example.org/{n}.png") for n in (1, 2)]
+    body, missing = layout_selected_images(
+        "开头\n\n{{CF_IMAGE_2}}\n\n第二段\n\n{{CF_IMAGE_2}}\n{{CF_IMAGE_99}}\n"
+        "![编造](https://unselected.example/fake.png)\n\n结尾", [], images,
+    )
+    assert missing == 1 and "CF_IMAGE" not in body and "fake.png" not in body
+    assert body.index("开头") < body.index("2.png") < body.index("第二段")
+    assert all(body.count(image.url) == 1 for image in images)
 
 
 def test_auto_matches_each_variant_by_image_description_and_filters_unrelated_art():

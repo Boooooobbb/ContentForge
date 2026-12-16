@@ -255,7 +255,8 @@ async def select_reports(db: Session, material_id: int, keys: list[str]) -> list
     image_sets: dict[str, dict[str, dict[str, str]]] = {}
     for row, info, url in zip(selected, details, urls, strict=True):
         links = {
-            img["id"]: {"url": img["url"], "alt": img["alt"]} for img in info["images"]
+            img["id"]: {"url": img["url"], "alt": img["alt"], "thumbnail": img["thumbnail"]}
+            for img in info["images"]
         }
         if url in image_sets:
             image_sets[url].update(links)

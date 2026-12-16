@@ -157,7 +157,7 @@ function Preview({ id, open, picker }: { id: string; open: boolean; picker?: Pic
       )}
       {picker && (images.length ? (
         <fieldset className="mt-3">
-          <legend className="mb-1.5 text-xs font-medium text-stone-600">勾选图片插入初稿 · 共 {images.length} 张</legend>
+          <legend className="mb-1.5 text-xs font-medium text-stone-600">勾选后发给写作模型看图排版 · {images.length} 张</legend>
           <div className="grid grid-cols-2 gap-2">
             {images.map((image, i) => (
               <ImageChoice key={image.id} image={image} index={i + 1} reportKey={id} picker={picker} />
