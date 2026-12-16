@@ -4,15 +4,15 @@ import { apiRequest } from '@/shared/api';
 import { invalidateCache } from '@/shared/cache';
 import { Button, Modal } from '@/shared/components/ui';
 
+const defaultUrl = 'https://api.openai-next.com/v1';
 const services = [
-  { kind: 'writing', label: '写作', icon: PenTool, example: 'gpt-4o-mini' },
-  { kind: 'image', label: '生图', icon: ImageIcon, example: 'gpt-image-1' },
+  { kind: 'writing', label: '写作', icon: PenTool, defaultModel: 'gpt-6.3-astra' },
+  { kind: 'image', label: '生图', icon: ImageIcon, defaultModel: 'gpt-image-2.6' },
 ] as const;
 type Kind = typeof services[number]['kind'];
 type Fields = { base_url: string; model: string; api_key: string };
 type Settings = Record<Kind, Omit<Fields, 'api_key'>>;
 type TestResult = { pending?: boolean; error?: string; preview?: string };
-const empty: Fields = { base_url: '', model: '', api_key: '' };
 const endpoint = '/settings/models';
 const inputClass = 'mt-1 h-10 w-full rounded-lg border border-[#d1d1cd] bg-[#fdfbfa] px-3 text-sm text-[#27251e] placeholder:text-[#99968f] focus:border-[#016a71] focus:outline-none focus:ring-2 focus:ring-[#016a71]/10';
 
@@ -32,10 +32,15 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
     return () => controller.abort();
   }, []);
 
-  function update(kind: Kind, fields: Fields | null) {
+  function update(kind: Kind, fields: Fields | null | undefined) {
     setError('');
     setTests(prev => ({ ...prev, [kind]: undefined }));
-    setEdits(prev => ({ ...prev, [kind]: fields }));
+    setEdits(prev => {
+      const next = { ...prev };
+      if (fields === undefined) delete next[kind];
+      else next[kind] = fields;
+      return next;
+    });
   }
 
   async function test(kind: Kind, fields: Fields) {
@@ -122,13 +127,12 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
       {!saved ? (!error && <Loader2 className="mx-auto h-5 w-5 animate-spin" />) : (
         <form id="model-settings" onSubmit={save} autoComplete="off"
           className="divide-y divide-[#e5e3de] text-xs text-[#72706b]">
-          {services.map(({ kind, label, icon: Icon, example }) => {
+          {services.map(({ kind, label, icon: Icon, defaultModel }) => {
             const original = saved[kind];
             const draft = edits[kind];
-            const fields = draft === undefined
-              ? { base_url: original.base_url, model: original.model, api_key: '' }
-              : draft ?? empty;
-            const keepKey = original.base_url && original.base_url === fields.base_url.trim();
+            const preset = { base_url: defaultUrl, model: defaultModel, api_key: '' };
+            const fields = draft ?? (original.model && draft !== null ? { ...original, api_key: '' } : preset);
+            const keepKey = draft !== null && original.base_url && original.base_url === fields.base_url.trim().replace(/\/+$/, '');
             const editing = draft !== undefined && draft !== null;
             const testResult = tests[kind];
             const ready = fields.base_url.trim() && fields.model.trim() && (keepKey || fields.api_key.trim());
@@ -144,9 +148,8 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
                   </span>
                   {(original.model || editing) && (
                     <button type="button" className="ml-auto flex shrink-0 items-center gap-1 rounded px-1 py-1 hover:bg-[#ece8df] hover:text-[#016a71]"
-                      onClick={() => update(kind, draft === null
-                        ? { base_url: original.base_url, model: original.model, api_key: '' } : null)}>
-                      {draft === null
+                      onClick={() => update(kind, draft === undefined ? null : undefined)}>
+                      {draft !== undefined
                         ? <><RotateCcw className="h-3 w-3" />撤销</>
                         : <><Trash2 className="h-3 w-3" />清除</>}
                     </button>
@@ -154,13 +157,13 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
                 </div>
                 <label className="block">接口地址
                   <input className={inputClass} type="url" spellCheck={false} required={editing}
-                    value={fields.base_url} placeholder="https://api.openai.com/v1"
+                    value={fields.base_url} placeholder={defaultUrl}
                     onChange={e => update(kind, { ...fields, base_url: e.target.value, api_key: '' })} />
                 </label>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label>模型名
                     <input className={inputClass} spellCheck={false} required={editing}
-                      placeholder={example} value={fields.model}
+                      placeholder={defaultModel} value={fields.model}
                       onChange={e => update(kind, { ...fields, model: e.target.value })} />
                   </label>
                   <label>API Key
