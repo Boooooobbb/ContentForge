@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Images, ListFilter, LoaderCircle, RefreshCw, Sparkles, X } from 'lucide-react';
 import { apiRequest } from '@/shared/api';
-import { invalidateCache } from '@/shared/cache';
+import { dedupeInFlight, getCached, invalidateCache, setCached } from '@/shared/cache';
 import { ZoomImage } from '@/shared/components/ZoomImage';
 import { cachedStory, loadStory, ReportList, reportsBySource, SelectReports, type ImagePick, type Story } from '@/shared/StoryDialog';
 import type { Material, TopicBriefing } from '@/shared/types';
@@ -24,6 +24,11 @@ interface WritingContext {
   outline: string;
 }
 
+interface CachedRecommendation {
+  signature: string;
+  result: Recommendations;
+}
+
 export function useStudioReports(id: number | undefined, initialKeys?: string[]) {
   const [story, setStory] = useState<Story | null>(() => id ? cachedStory(id) : null);
   // Undefined means default to every source. An empty list is a deliberate deselection.
@@ -37,6 +42,9 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
   const [recommendations, setRecommendations] = useState<Recommendations | null>(null);
   const [recommendError, setRecommendError] = useState('');
   const [recommending, setRecommending] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [reused, setReused] = useState(false);
+  const recommendationKey = 'studio:recommendation:' + id + ':';
   const pending = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -50,6 +58,8 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
     setRecommendations(null);
     setRecommendError('');
     setRecommending(false);
+    setPreparing(false);
+    setReused(false);
     setAttempt(0);
     setStory(id ? cachedStory(id) : null);
     setError('');
@@ -71,6 +81,25 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
     pending.current = null;
   }, [id]);
 
+  useEffect(() => {
+    if (!id || !story?.reports.length) return;
+    let active = true;
+    // Only prepare public previews here. A model call always requires a click.
+    const timer = window.setTimeout(() => {
+      if (pending.current || getCached(recommendationKey, 180_000)) return;
+      setPreparing(true);
+      const url = '/studio/events/' + id + '/image-candidates';
+      void dedupeInFlight(url, () => apiRequest(url))
+        .catch(() => {}) // A failed warmup is retried by the normal recommendation request.
+        .finally(() => { if (active) setPreparing(false); });
+    }, 600);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      setPreparing(false);
+    };
+  }, [id, story, recommendationKey]);
+
   async function recommend(context: WritingContext) {
     if (!story || !id || pending.current) return;
     const controller = new AbortController();
@@ -78,14 +107,21 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
     setRecommending(true);
     setRecommendError('');
     try {
-      const result = await apiRequest<Recommendations>('/studio/events/' + id + '/recommend-images', {
-        method: 'POST', signal: controller.signal,
-        body: JSON.stringify({ ...context, selected_keys: keys }),
-      });
+      const signature = JSON.stringify([context, story.reports.map(r => r.key), [...explicitKeys].sort()]);
+      const saved = getCached<CachedRecommendation>(recommendationKey, 180_000);
+      const cached = saved?.signature === signature ? saved.result : null;
+      const result = cached ?? await apiRequest<Recommendations>('/studio/events/' + id + '/recommend-images', {
+          method: 'POST', signal: controller.signal,
+          body: JSON.stringify({ ...context, selected_keys: explicitKeys }),
+        });
       if (controller.signal.aborted) return;
       if (result.items.some(item => !story.reports.some(r => r.key === item.reportKey))) {
         throw new Error('报道列表已更新，请刷新后重新推荐。');
       }
+      if (!cached && result.items.length && !result.skipped_images && !result.skipped_reports) {
+        setCached(recommendationKey, { signature, result });
+      }
+      setReused(!!cached);
       setRecommendations(result);
       if (result.items.length) {
         setImages(prev => {
@@ -116,6 +152,7 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
   }, [id, attempt]);
 
   function retry() {
+    invalidateCache(recommendationKey);
     setStory(null);
     setRecommendations(null);
     setRecommendError('');
@@ -138,7 +175,7 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
 
   return {
     story, keys, setKeys, images, toggleImage, clearImages: () => setImages([]), error, retry, resolve,
-    recommendations, recommend, recommending, recommendError,
+    recommendations, recommend, recommending, recommendError, preparing, reused,
   };
 }
 
@@ -148,7 +185,7 @@ export function StudioReports({ timeline, disabled: busy, context }: {
   context: WritingContext;
 }) {
   const { story, keys, setKeys, images, toggleImage, clearImages, error, retry } = timeline;
-  const { recommendations: result, recommend, recommending, recommendError } = timeline;
+  const { recommendations: result, recommend, recommending, recommendError, preparing, reused } = timeline;
   const disabled = busy || recommending;
   const [showAll, setShowAll] = useState(false);
   const reports = story?.reports ?? [];
@@ -198,11 +235,12 @@ export function StudioReports({ timeline, disabled: busy, context }: {
               className="inline-flex items-center gap-1.5 rounded-lg bg-teal-50 px-2.5 py-2 font-medium text-teal-800 hover:bg-teal-100 disabled:opacity-60"
               onClick={() => void recommend(context)}>
               {recommending ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
-              {recommending ? '正在比较图片…' : 'AI 推荐配图'}
+              {recommending ? (preparing ? '正在整理图片…' : 'AI 正在选图…') : 'AI 推荐配图'}
             </button>
             <span role="status" className="text-[11px] text-stone-500">
-              {result && !recommending ? result.report_count + ' 篇 · 比较 ' + result.image_count + ' 张'
-                : '全部信源 · 最多 3 张'}
+              {result && !recommending
+                ? (reused ? '已复用 · ' : result.report_count + ' 篇 · ') + '比较 ' + result.image_count + ' 张'
+                : preparing && !recommending ? '正在整理原图…' : '全部信源 · 最多 3 张'}
             </span>
           </div>
           {recommendError && <p role="alert" className="text-red-700">{recommendError}</p>}

@@ -97,6 +97,7 @@ export function ModelSettings({ onClose, onSaved }: { onClose: () => void; onSav
           throw new Error('未能保存设置，请确认浏览器允许本站使用 Cookie。');
         }
       }
+      if ('writing' in edits) invalidateCache('studio:recommendation:');
       if ('image' in edits) {
         invalidateCache('studio:ctx:');
         window.dispatchEvent(new Event('contentforge:image-config'));

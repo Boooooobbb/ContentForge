@@ -51,11 +51,16 @@ def get_studio_context(
     )
 
 
+@router.get("/events/{material_id}/image-candidates")
+async def prepare_images(material_id: int, db: DbSession) -> dict[str, Any]:
+    return ok(await image_recommendations.prepare(db, material_id))
+
+
 @router.post("/events/{material_id}/recommend-images")
 async def recommend_images(
-    material_id: int, payload: ImageRecommendationRequest, db: DbSession
+    material_id: int, payload: ImageRecommendationRequest, db: DbSession, response: Response
 ) -> dict[str, Any]:
-    return ok(await image_recommendations.recommend(db, material_id, payload))
+    return ok(await image_recommendations.recommend(db, material_id, payload, response))
 
 
 @router.post("/generate")

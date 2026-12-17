@@ -1,8 +1,10 @@
+import asyncio
 import base64
 import json
 from io import BytesIO
 
 import httpx
+import pytest
 from fastapi import HTTPException
 from PIL import Image
 
@@ -11,6 +13,14 @@ from app.modules.sources import stories
 from app.modules.studio import image_recommendations as rec
 
 PATH = "/api/v1/studio/events/1/recommend-images"
+PREPARE = "/api/v1/studio/events/1/image-candidates"
+
+
+@pytest.fixture(autouse=True)
+def isolate_galleries():
+    rec._cache.clear()
+    yield
+    rec._cache.clear()
 
 
 def _photo(key, name):
@@ -84,10 +94,13 @@ def test_compares_all_reports_and_only_selects_real_images(client, monkeypatch):
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
     model = OpenAICompatibleLLMClient("test", "https://example.org/v1", "vision")
     monkeypatch.setattr(rec, "get_llm_client", lambda: model)
+    counts = client.get(PREPARE).json()["data"]
+    assert counts["image_count"] == 3 and not calls and "sheets" not in counts
     response = client.post(
         PATH, json={"selected_keys": ["a"], "personal_viewpoint": "实测", "outline": "亮点"}
     )
     assert response.status_code == 200
+    assert "vision;dur=" in response.headers["server-timing"]
     result = response.json()["data"]
     assert sorted(loaded) == list("abcd") and len(calls) == 1
     assert result["image_count"] == 3
@@ -97,6 +110,10 @@ def test_compares_all_reports_and_only_selects_real_images(client, monkeypatch):
         {**_photo("b", "blue"), "source": "甲", "reportKey": "b", "reason": "展示操作"},
         {**_photo("a", "red"), "source": "甲", "reportKey": "a", "reason": "呈现亮点"},
     ]
+    # Reuse only public pixels and re-evaluate the chosen publisher for each request.
+    other = client.post(PATH, json={"personal_viewpoint": "实测", "outline": "亮点"}).json()["data"]
+    assert other["items"][1]["reportKey"] == "c"
+    assert len(calls) == 2 and sorted(loaded) == list("abcd")
 
 
 def test_no_pictures_no_model_call(client, monkeypatch):
@@ -109,4 +126,42 @@ def test_no_pictures_no_model_call(client, monkeypatch):
     result = client.post(PATH, json={}).json()["data"]
     assert not result["items"] and result["image_count"] == 0
     assert result["skipped_images"] == 1
+    assert not rec._cache
     assert client.post(PATH, json={"selected_keys": ["a"] * 51}).status_code == 422
+
+
+def test_warmup_overlaps_downloads_and_joins_active_work(monkeypatch):
+    async def run():
+        event = await _story(None, 1)
+        started = asyncio.Event()
+        downloads = []
+
+        async def brief(key):
+            if key == "b":
+                await asyncio.wait_for(started.wait(), 2)
+            return {"images": [_photo(key, "red")]}
+
+        async def preview(client, thumbnail, limit):
+            downloads.append(thumbnail)
+            started.set()
+            return _png("red")
+
+        monkeypatch.setattr(stories, "brief", brief)
+        monkeypatch.setattr(rec, "read_preview", preview)
+        first, second = await asyncio.gather(rec._gallery(1, event), rec._gallery(1, event))
+        assert first is second and first.counts["report_count"] == 4
+        assert len(downloads) == 1 and not rec._pending
+        event["reports"].pop()
+        assert await rec._gallery(1, event) is not first
+        assert len(downloads) == 2
+
+    asyncio.run(run())
+
+
+def test_large_gallery_keeps_all_candidates_on_smaller_sheets():
+    tiles = [Image.new("RGBA", (312, 200), "white") for _ in range(41)]
+    sheets = rec._sheets(tiles)
+    assert len(sheets) == 3
+    for sheet, height in zip(sheets, (768, 768, 576), strict=True):
+        with Image.open(BytesIO(base64.b64decode(sheet.split(",")[1]))) as image:
+            assert image.size == (1024, height)
