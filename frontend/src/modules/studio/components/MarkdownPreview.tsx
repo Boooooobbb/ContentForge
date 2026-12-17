@@ -4,13 +4,13 @@ import { ZoomImage } from '@/shared/components/ZoomImage';
 import type { ArticleAnnotation, CitationItem } from '@/shared/types';
 import { resolveStudioAnnotationRange } from '../api';
 import type { PreviewImage } from './previewImages';
-import { useImageMove } from './useImageMove';
+import type { useImageMove } from './useImageMove';
 
 interface MarkdownPreviewProps {
+  move: ReturnType<typeof useImageMove>;
   imageActions?: {
     disabled: boolean;
     insert: (offset: number) => void;
-    move: (image: PreviewImage, offset: number) => void;
     replace: (image: PreviewImage) => void;
     remove: (image: PreviewImage) => void;
   };
@@ -288,6 +288,7 @@ export function MarkdownPreview({
   activeRefIndex,
   onCitationClick,
   imageActions,
+  move,
   seamless = false,
   annotations,
   activeAnnotationId,
@@ -300,7 +301,6 @@ export function MarkdownPreview({
     return range ? [{ annotation, ...range }] : [];
   }).sort((a, b) => a.start - b.start || b.end - a.end), [annotations, markdown]);
 
-  const move = useImageMove(markdown, imageActions?.disabled ? undefined : imageActions?.move);
   if (blocks.length === 0 && !imageActions) {
     return (
       <div className={seamless
@@ -382,22 +382,24 @@ export function MarkdownPreview({
   function gap(offset: number, index: number) {
     if (!imageActions) return null;
     const active = move.highlight === offset;
+    const choosing = move.inserting || !!move.moving || !blocks.length;
     const label = move.moving ? '移动到这里' : '插入图片';
     return (
-      <button type="button" disabled={imageActions.disabled}
-        aria-label={label + '（位置 ' + (index + 1) + '）'} title={label}
-        data-image-gap={offset}
-        onClick={() => move.moving ? move.place(offset) : imageActions.insert(offset)}
-        className="group relative flex h-7 w-full select-none items-center justify-center rounded text-xs text-teal-800 focus-visible:outline-teal-600">
-        <span aria-hidden className={'absolute inset-x-0 border-t ' + (active ? 'border-t-2 border-teal-700'
-          : move.moving ? 'border-dashed border-teal-400' : 'border-transparent group-hover:border-teal-300 group-focus-visible:border-teal-300')} />
-        <span className={'relative flex h-5 items-center rounded-full border px-1 ' +
-          (active ? 'border-teal-700 bg-teal-700 text-white' : move.moving ? 'border-teal-200 bg-teal-50' :
-            'border-stone-200 bg-[#fdfbfa] text-stone-400 group-hover:border-teal-300 group-hover:text-teal-800 group-focus-visible:text-teal-800')}>
-          {!move.moving && <Plus size={12} aria-hidden />}
-          <span className={'px-1 ' + (move.moving ? '' : 'hidden group-hover:inline group-focus-visible:inline')}>{label}</span>
-        </span>
-      </button>
+      <div data-image-gap={offset} className="group/gap relative flex h-5 select-none items-center justify-center first:-mt-3">
+        <button type="button" disabled={imageActions.disabled} tabIndex={choosing ? 0 : -1}
+          aria-label={label + '（位置 ' + (index + 1) + '）'} title={label}
+          onClick={() => move.moving ? move.place(offset) : imageActions.insert(offset)}
+          className={'absolute flex items-center justify-center rounded text-teal-700 focus-visible:outline-teal-600 ' +
+            (choosing ? 'h-7 w-full' : 'invisible size-5 [@media(hover:hover)]:group-hover/gap:visible disabled:hidden')}>
+          {choosing && <span aria-hidden className={'absolute inset-x-0 border-t ' +
+            (active ? 'border-t-2 border-teal-700' : 'border-dashed border-teal-600/35 group-hover/gap:border-teal-600')} />}
+          {!move.moving && (
+            <span className="relative grid size-5 place-items-center rounded-full border border-teal-600/40 bg-[#fdfbfa] hover:bg-teal-700 hover:text-white">
+              <Plus size={14} aria-hidden />
+            </span>
+          )}
+        </button>
+      </div>
     );
   }
 

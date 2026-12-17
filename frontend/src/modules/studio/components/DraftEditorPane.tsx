@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Check, Loader2, Undo2, X } from 'lucide-react';
+import { Check, ImagePlus, Loader2, Undo2, X } from 'lucide-react';
 import { Badge, Button, EmptyState, PillChip } from '@/shared/components/ui';
 import {
   TEMPLATE_CATEGORY_LABELS,
@@ -14,6 +14,7 @@ import type { Story } from '@/shared/StoryDialog';
 import { ReportImagePicker } from './ReportImagePicker';
 import { insertImage, removeOrMoveImage, type PreviewImage } from './previewImages';
 import { getMarkdownPreviewSelection, MarkdownPreview } from './MarkdownPreview';
+import { useImageMove } from './useImageMove';
 
 type EditorViewMode = 'edit' | 'split' | 'preview';
 
@@ -242,7 +243,10 @@ export function DraftEditorPane({
   };
 
   const selectView = (mode: EditorViewMode) => {
-    if (viewMode !== mode) clearSelection();
+    if (viewMode !== mode) {
+      placement.cancel();
+      clearSelection();
+    }
     setViewMode(mode);
   };
 
@@ -266,13 +270,16 @@ export function DraftEditorPane({
     }
   }
 
+  const placement = useImageMove(draftMarkdown, actionsDisabled || viewMode === 'edit' ? undefined :
+    (image, offset) => editImage(removeOrMoveImage(draftMarkdown, image, offset)));
   const imageActions = {
     disabled: actionsDisabled,
-    insert: (offset: number) => setPicker({ offset }),
+    insert: (offset: number) => {
+      placement.cancel();
+      setPicker({ offset });
+    },
     replace: (image: PreviewImage) => setPicker({ image, offset: image.offset }),
     remove: (image: PreviewImage) => editImage(removeOrMoveImage(draftMarkdown, image)),
-    move: (image: PreviewImage, offset: number) =>
-      editImage(removeOrMoveImage(draftMarkdown, image, offset)),
   };
 
   const handleMarkdownChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -349,6 +356,7 @@ export function DraftEditorPane({
     <div ref={previewRef} onPointerDown={event => { selectingPreview.current = event.pointerType === 'mouse'; }}>
       <MarkdownPreview
         imageActions={imageActions}
+        move={placement}
         markdown={draftMarkdown}
         citations={article.citations}
         activeRefIndex={activeRefIndex}
@@ -405,6 +413,19 @@ export function DraftEditorPane({
           >
             预览
           </button>
+          {viewMode !== 'edit' && (
+            <button type="button" disabled={actionsDisabled}
+              aria-label="插入图片" aria-pressed={placement.inserting}
+              title={placement.inserting ? '点击段间虚线插图，按 Esc 退出' : '在段落之间插入报道原图'}
+              className={'ml-1 grid size-7 place-items-center rounded-md transition-colors disabled:opacity-50 ' +
+                (placement.inserting ? 'bg-teal-700 text-white' : 'text-stone-500 hover:bg-white hover:text-teal-800')}
+              onClick={() => {
+                clearSelection();
+                placement.toggleInsert();
+              }}>
+              <ImagePlus size={16} aria-hidden />
+            </button>
+          )}
           {imageEdit?.after === draftMarkdown && (
             <div className="ml-1 flex items-center gap-1 border-l border-stone-300 pl-1 text-xs text-teal-700">
               <span role="status">

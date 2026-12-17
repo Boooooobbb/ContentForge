@@ -20,12 +20,14 @@ export function useImageMove(markdown: string, move?: (image: PreviewImage, offs
   const drag = useRef<Drag | null>(null);
   const suppressClick = useRef(false);
   const enabled = !!move;
+  const [inserting, setInserting] = useState(false);
   const [moving, setMoving] = useState<PreviewImage | null>(null);
   const [highlight, setHighlight] = useState<number | null>(null);
 
   function cancel() {
     if (drag.current?.frame) cancelAnimationFrame(drag.current.frame);
     drag.current = null;
+    setInserting(false);
     setMoving(null);
     setHighlight(null);
   }
@@ -89,6 +91,7 @@ export function useImageMove(markdown: string, move?: (image: PreviewImage, offs
     if (!d.active) {
       d.active = true;
       suppressClick.current = true;
+      setInserting(false);
       setMoving(d.image);
       animate();
     }
@@ -108,8 +111,15 @@ export function useImageMove(markdown: string, move?: (image: PreviewImage, offs
   }
 
   return {
-    article, ghost, moving, highlight,
-    toggle: (image: PreviewImage) => setMoving(moving?.offset === image.offset ? null : image),
+    article, ghost, moving, highlight, inserting, cancel,
+    toggleInsert: () => {
+      cancel();
+      setInserting(!inserting);
+    },
+    toggle: (image: PreviewImage) => {
+      setInserting(false);
+      setMoving(moving?.offset === image.offset ? null : image);
+    },
     place: (offset: number) => {
       if (moving) move?.(moving, offset);
       cancel();
