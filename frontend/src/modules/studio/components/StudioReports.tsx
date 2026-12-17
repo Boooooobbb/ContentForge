@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { ExternalLink, Images, ListFilter, RefreshCw, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ExternalLink, Images, ListFilter, LoaderCircle, RefreshCw, Sparkles, X } from 'lucide-react';
 import { apiRequest } from '@/shared/api';
 import { invalidateCache } from '@/shared/cache';
+import { ZoomImage } from '@/shared/components/ZoomImage';
 import { cachedStory, loadStory, ReportList, SelectReports, type ImagePick, type Story } from '@/shared/StoryDialog';
 import type { Material, TopicBriefing } from '@/shared/types';
 
@@ -20,9 +21,30 @@ function reportsBySource(reports: Story['reports'], keys: string[]) {
   });
 }
 
+interface Recommendations {
+  items: (ImagePick & { source: string; thumbnail: string; alt: string; reason: string })[];
+  report_count: number;
+  image_count: number;
+  skipped_reports: number;
+  skipped_images: number;
+}
+
+interface WritingContext {
+  title: string;
+  personal_viewpoint: string;
+  outline: string;
+}
+
 export function useStudioReports(id: number | undefined, initialKeys?: string[]) {
-  const [keys, updateKeys] = useState<string[]>(initialKeys ?? []);
-  const [images, setImages] = useState<ImagePick[]>([]);
+  const [explicitKeys, updateKeys] = useState<string[]>(initialKeys ?? []);
+  const [images, setImages] = useState<(ImagePick & { automatic?: boolean })[]>([]);
+  // Removing the last recommended image releases only reports added for that image.
+  const keys = useMemo(() => [...new Set([...explicitKeys, ...images.map(item => item.reportKey)])],
+    [explicitKeys, images]);
+  const [recommendations, setRecommendations] = useState<Recommendations | null>(null);
+  const [recommendError, setRecommendError] = useState('');
+  const [recommending, setRecommending] = useState(false);
+  const pending = useRef<AbortController | null>(null);
   const [story, setStory] = useState<Story | null>(() => id ? cachedStory(id) : null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -33,13 +55,16 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
     setEventId(id);
     updateKeys(initialKeys ?? []);
     setImages([]);
+    setRecommendations(null);
+    setRecommendError('');
+    setRecommending(false);
     setAttempt(0);
     setStory(id ? cachedStory(id) : null);
     setError('');
   }
 
-  function setKeys(next: string[]) {
-    updateKeys(next);
+  function setKeys(next: string[], all = false) {
+    updateKeys(all ? next : next.filter(key => explicitKeys.includes(key) || !keys.includes(key)));
     setImages(prev => prev.filter(item => next.includes(item.reportKey)));
   }
 
@@ -47,6 +72,44 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
     setImages(prev => prev.some(item => item.id === pick.id)
       ? prev.filter(item => item.id !== pick.id)
       : [...prev, pick]);
+  }
+
+  useEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
+  }, [id]);
+
+  async function recommend(context: WritingContext) {
+    if (!story || !id || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setRecommending(true);
+    setRecommendError('');
+    try {
+      const result = await apiRequest<Recommendations>('/studio/events/' + id + '/recommend-images', {
+        method: 'POST', signal: controller.signal,
+        body: JSON.stringify({ ...context, selected_keys: keys }),
+      });
+      if (controller.signal.aborted) return;
+      if (result.items.some(item => !story.reports.some(r => r.key === item.reportKey))) {
+        throw new Error('报道列表已更新，请刷新后重新推荐。');
+      }
+      setRecommendations(result);
+      if (result.items.length) {
+        setImages(prev => {
+          const manual = prev.filter(item => !item.automatic);
+          const additions = result.items.filter(item => !manual.some(p => p.url === item.url));
+          return [...manual, ...additions.slice(0, 12 - manual.length).map(item => ({ ...item, automatic: true }))];
+        });
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) setRecommendError(e instanceof Error ? e.message : '推荐失败，请重试');
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        setRecommending(false);
+      }
+    }
   }
 
   useEffect(() => {
@@ -62,6 +125,8 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
 
   function retry() {
     setStory(null);
+    setRecommendations(null);
+    setRecommendError('');
     for (const key of keys) invalidateCache('aihot:report:' + key);
     setError('');
     setAttempt(a => a + 1);
@@ -79,14 +144,20 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
     return reports.map(r => r.id);
   }
 
-  return { story, keys, setKeys, images, toggleImage, clearImages: () => setImages([]), error, retry, resolve };
+  return {
+    story, keys, setKeys, images, toggleImage, clearImages: () => setImages([]), error, retry, resolve,
+    recommendations, recommend, recommending, recommendError, hasExplicitReports: !!explicitKeys.length,
+  };
 }
 
-export function StudioReports({ timeline, disabled }: {
+export function StudioReports({ timeline, disabled: busy, context }: {
   timeline: ReturnType<typeof useStudioReports>;
   disabled: boolean;
+  context: WritingContext;
 }) {
   const { story, keys, setKeys, images, toggleImage, clearImages, error, retry } = timeline;
+  const { recommendations: result, recommend, recommending, recommendError } = timeline;
+  const disabled = busy || recommending;
   const [showAll, setShowAll] = useState(false);
   const reports = story?.reports ?? [];
   const visible = showAll ? reports : reportsBySource(reports, keys);
@@ -99,12 +170,12 @@ export function StudioReports({ timeline, disabled }: {
       <div className="sticky top-0 z-20 border-b border-stone-200 bg-[#faf8f5] py-2">
         <div className="flex items-center justify-between gap-1">
           {story ? (
-            <SelectReports reports={visible} keys={keys} setKeys={setKeys} disabled={disabled}
+            <SelectReports reports={visible} keys={keys} setKeys={next => setKeys(next, true)} disabled={disabled}
               compactLabel={showAll ? '报道' : '信源'} />
           ) : <span>参考报道</span>}
           <div className="flex items-center gap-0.5">
             {!!images.length && (
-              <button type="button" title="清空选图，恢复自动配图" aria-label={'清空手选的 ' + images.length + ' 张图片'}
+              <button type="button" title="清空选图，恢复自动配图" aria-label={'清空已选的 ' + images.length + ' 张图片'}
                 className="flex h-7 items-center gap-1 rounded-full bg-teal-50 px-2 text-teal-800 hover:bg-teal-100"
                 disabled={disabled} onClick={clearImages}>
                 <Images size={13} />{images.length}<X size={12} />
@@ -127,6 +198,53 @@ export function StudioReports({ timeline, disabled }: {
         </div>
         {missing && <button disabled={disabled} className="text-red-700" onClick={() => setKeys([])}>所选报道已变化，点击清空重选</button>}
       </div>
+      {story && !missing && (
+        <div className="space-y-2 border-b border-stone-200 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <button type="button" disabled={disabled || images.filter(i => !i.automatic).length >= 12}
+              title="用写作模型比较全部信源的图片，最多推荐 3 张并勾选对应报道，保留手选图"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-50 px-2.5 py-2 font-medium text-teal-800 hover:bg-teal-100 disabled:opacity-60"
+              onClick={() => void recommend(context)}>
+              {recommending ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
+              {recommending ? '正在比较图片…' : 'AI 推荐配图'}
+            </button>
+            <span role="status" className="text-[11px] text-stone-500">
+              {result && !recommending ? result.report_count + ' 篇 · 比较 ' + result.image_count + ' 张'
+                : '全部信源 · 最多 3 张'}
+            </span>
+          </div>
+          {recommendError && <p role="alert" className="text-red-700">{recommendError}</p>}
+          {result && !recommending && <>
+            {result.items.map(item => {
+              const match = images.find(p => p.url === item.url);
+              const checked = match?.id === item.id;
+              return (
+                <div key={item.id} className="flex items-center gap-2">
+                  <div className="w-[72px] shrink-0 overflow-hidden rounded-md bg-white">
+                    <ZoomImage src={item.url} thumbnail={item.thumbnail} alt={item.alt || item.source}
+                      className="h-14 w-full object-contain" />
+                  </div>
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <span className="min-w-0 flex-1 leading-4">
+                      <span className="block truncate text-[11px] text-stone-500">{item.source}</span>
+                      {item.reason}
+                    </span>
+                    <input type="checkbox" checked={checked} aria-label={'选用推荐图 ' + item.reason}
+                      className="size-4 shrink-0 accent-teal-700"
+                      disabled={disabled || (!checked && (!!match || images.length >= 12))}
+                      onChange={() => toggleImage(item)} />
+                  </label>
+                </div>
+              );
+            })}
+            <p className="text-[11px] leading-4 text-stone-500">
+              {result.items.length ? '勾选图片会同时选中对应报道。' : result.image_count ? '没有匹配的图片。' : '暂无可比较的报道图片。'}
+              {!!(result.skipped_reports || result.skipped_images) &&
+                '部分素材未参与比较（' + result.skipped_reports + ' 篇、' + result.skipped_images + ' 张）。'}
+            </p>
+          </>}
+        </div>
+      )}
       {story ? (
         <ReportList reports={visible} keys={keys} setKeys={setKeys} pending={disabled}
           picker={{ selected: images, toggle: toggleImage, disabled }} />

@@ -502,7 +502,11 @@ export function StudioPage() {
     [timeline.story, timeline.keys],
   );
   const citedIds = article?.citations.flatMap(c => c.material_id == null ? [] : [c.material_id]) ?? [];
-  const selectedCount = eventId ? timeline.keys.length || citedIds.length : selectedMaterialIds.length;
+  const selectedCount = !eventId ? selectedMaterialIds.length : timeline.hasExplicitReports
+    ? timeline.keys.length
+    : citedIds.length + checkedReports.filter(r => !article?.citations.some(
+      c => c.title === r.title && c.source_name === r.source,
+    )).length;
   const availableCount = eventId ? timeline.story?.reports.length ?? 0 : availableMaterials.length;
   const reportImageIds = timeline.images.map(image => image.id);
   const imageFeedback = (result: Article) => {
@@ -519,7 +523,7 @@ export function StudioPage() {
     if (!timeline.keys.length) return citedIds;
     const ids = await timeline.resolve();
     if (!isCurrentMutation()) throw new Error('当前选题已更换');
-    return ids;
+    return timeline.hasExplicitReports ? ids : [...new Set([...citedIds, ...ids])];
   };
 
   const showSources = () => {
@@ -533,7 +537,7 @@ export function StudioPage() {
   };
 
   const handleGenerateDraft = async () => {
-    if (actionsDisabled) return;
+    if (actionsDisabled || timeline.recommending) return;
     if (!topic) {
       setFeedback({
         variant: 'warning',
@@ -608,7 +612,7 @@ export function StudioPage() {
       setFeedback({ variant: 'error', message: '请至少选择一条参考素材。' });
       return;
     }
-    if (!article || actionsDisabled || !startArticleMutation()) return;
+    if (!article || actionsDisabled || timeline.recommending || !startArticleMutation()) return;
     const targetTemplate =
       activeTemplates.find((t) => t.id === nextTemplateId) ?? selectedTemplate;
 
@@ -1079,6 +1083,11 @@ export function StudioPage() {
     <StudioReports
       key={eventId}
       timeline={timeline}
+      context={{
+        title: (draftTitle || topic?.title || '').slice(0, 500),
+        personal_viewpoint: personalViewpoint.trim().slice(0, 1000),
+        outline: draftOutline.join('\n').slice(0, 1500),
+      }}
       disabled={actionsDisabled}
     />
   ) : (
@@ -1480,14 +1489,14 @@ export function StudioPage() {
                     <div className="flex items-center justify-between text-[12px] font-normal text-[#72706b]">
                       <span>已选素材</span>
                       <span className="font-medium tabular-nums text-[#27251e]">
-                        {eventId ? `${selectedCount} 篇报道 · ${reportImageIds.length ? '手选 ' + reportImageIds.length + ' 张' : '自动配图'}` : `${selectedCount} / ${availableCount} 条`}
+                        {eventId ? `${selectedCount} 篇报道 · ${reportImageIds.length ? '已选 ' + reportImageIds.length + ' 张' : '自动配图'}` : `${selectedCount} / ${availableCount} 条`}
                       </span>
                     </div>
                     <Button
                       variant="primary"
                       size="md"
                       loading={isGenerating}
-                      disabled={actionsDisabled}
+                      disabled={actionsDisabled || timeline.recommending}
                       onClick={() => void handleGenerateDraft()}
                       className="w-full"
                     >
@@ -1527,7 +1536,7 @@ export function StudioPage() {
               focusSelectionRequest={focusSelectionRequest}
               isCreatingAnnotation={isCreatingAnnotation}
               isApplyingAnnotationId={applyingAnnotationId}
-              actionsDisabled={actionsDisabled}
+              actionsDisabled={actionsDisabled || timeline.recommending}
               onSelectVariant={handleSelectVariant}
               onCreateAnnotation={(selection) => handleCreateAnnotation(selection, false)}
               onQuickRewriteSelection={(selection) => handleCreateAnnotation(selection, true)}
@@ -1562,7 +1571,7 @@ export function StudioPage() {
                 draftOutline={draftOutline}
                 personalViewpoint={personalViewpoint}
                 isRegenerating={isRegenerating}
-                actionsDisabled={actionsDisabled}
+                actionsDisabled={actionsDisabled || timeline.recommending}
                 activeTab={rightTab}
                 annotationPanel={annotationPanel}
                 openAnnotationCount={openAnnotationCount}

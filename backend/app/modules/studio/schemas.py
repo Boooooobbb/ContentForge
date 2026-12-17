@@ -17,6 +17,15 @@ class WritingOptions(BaseModel):
     )
 
 
+class ImageRecommendationRequest(BaseModel):
+    title: str = Field("", max_length=500)
+    personal_viewpoint: str = Field("", max_length=1000)
+    outline: str = Field("", max_length=1500)
+    selected_keys: list[Annotated[str, Field(pattern=r"^[\w-]{1,100}$")]] = Field(
+        default_factory=list, max_length=50
+    )
+
+
 class StudioGenerateRequest(WritingOptions):
     """Generate a traceable first draft from topic + materials + active template."""
 

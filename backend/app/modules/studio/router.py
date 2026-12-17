@@ -11,8 +11,9 @@ from app.core.database import get_db
 from app.core.image_gen import decode_image, get_image_config_status
 from app.core.models import RuntimeKV
 from app.core.responses import ok
-from app.modules.studio import cover_icons, service
+from app.modules.studio import cover_icons, image_recommendations, service
 from app.modules.studio.schemas import (
+    ImageRecommendationRequest,
     StudioAnnotationApplyAllRequest,
     StudioAnnotationApplyRequest,
     StudioAnnotationCreateRequest,
@@ -48,6 +49,13 @@ def get_studio_context(
             include_recent_content=include_recent_content,
         )
     )
+
+
+@router.post("/events/{material_id}/recommend-images")
+async def recommend_images(
+    material_id: int, payload: ImageRecommendationRequest, db: DbSession
+) -> dict[str, Any]:
+    return ok(await image_recommendations.recommend(db, material_id, payload))
 
 
 @router.post("/generate")

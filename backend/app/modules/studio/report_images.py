@@ -55,6 +55,22 @@ def selected_images(
     return list(unique.values())
 
 
+async def read_preview(client: httpx.AsyncClient, thumbnail: str, limit: int) -> bytes:
+    if not thumbnail.startswith("https://aihot.news/api/img-proxy?"):
+        return b""
+    try:
+        async with asyncio.timeout(8), client.stream("GET", thumbnail) as resp:
+            resp.raise_for_status()
+            data = bytearray()
+            async for chunk in resp.aiter_bytes(chunk_size=65536):
+                if len(data) + len(chunk) > limit:
+                    return b""
+                data.extend(chunk)
+            return bytes(data)
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError):
+        return b""
+
+
 async def vision_parts(images: list[ReportImage], materials: list[Material]) -> list[dict[str, Any]]:
     """Fetch the signed AIHOT previews once for all variants. Never fetch arbitrary origins."""
     if not images:
@@ -65,23 +81,11 @@ async def vision_parts(images: list[ReportImage], materials: list[Material]) -> 
     per_image = min(3_000_000, 9_000_000 // len(images))
 
     async def load(image: ReportImage) -> str:
-        if not image.thumbnail.startswith("https://aihot.news/api/img-proxy?"):
-            return image.url
-        try:
-            async with limit, asyncio.timeout(8), client.stream("GET", image.thumbnail) as resp:
-                resp.raise_for_status()
-                data = bytearray()
-                async for chunk in resp.aiter_bytes(chunk_size=65536):
-                    if len(data) + len(chunk) > per_image:
-                        return image.url
-                    data.extend(chunk)
-                mime = image_mime(data)
-                if not mime:
-                    return image.url
-                return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
-        except (httpx.HTTPError, TimeoutError):
-            # A stale proxy link can still have a working original at the publisher.
-            return image.url
+        async with limit:
+            data = await read_preview(client, image.thumbnail, per_image)
+        mime = image_mime(data)
+        # A stale proxy link can still have a working original at the publisher.
+        return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}" if mime else image.url
 
     async with httpx.AsyncClient(follow_redirects=False, timeout=6) as client:
         urls = await asyncio.gather(*(load(image) for image in images))
