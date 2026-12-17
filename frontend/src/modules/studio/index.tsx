@@ -55,7 +55,7 @@ import {
   type SaveArticlePayload,
 } from './api';
 import { draftCharCount, insertImage, lastImageRemoved } from './components/previewImages';
-import { mergeDraftVariants } from './draftStream';
+import { mergeDraftVariants, remainingImages } from './draftStream';
 import { DraftEditorPane, type FocusSelectionRequest } from './components/DraftEditorPane';
 import { SourceTracePane } from './components/SourceTracePane';
 import { FocusAnnotationsDrawer, type StudioAnnotationsPanelProps } from './components/StudioAnnotationsPanel';
@@ -548,13 +548,23 @@ export function StudioPage() {
 
   const followDraft = async ({ data, events }: Awaited<ReturnType<typeof startStudioDraft>>) => {
     const version = contextVersion.current;
+    const removeOldImages = (released?: string[]) => {
+      if (!released?.length) return;
+      invalidateCache('studio:originals:' + data.id + ':');
+      if (version === contextVersion.current) {
+        setArticleImages(images => remainingImages(images, data.id, released));
+      }
+    };
+    removeOldImages(data.released_images);
     const variants = [...(data.draft_variants ?? [])];
     setProgress({ variants: [...variants], pending: true });
     try {
       for await (const event of events) {
         invalidateCache('studio:ctx:');
         invalidateCache('articles:');
-        if (version !== contextVersion.current || !('variant' in event)) continue;
+        if (!('variant' in event)) continue;
+        removeOldImages(event.released_images);
+        if (version !== contextVersion.current) continue;
         variants.push(event.variant);
         setProgress({ variants: [...variants], pending: true });
       }

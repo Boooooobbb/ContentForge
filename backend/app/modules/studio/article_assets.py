@@ -10,7 +10,7 @@ from io import BytesIO
 import httpx
 from fastapi import HTTPException, Request
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -154,17 +154,21 @@ def _file(db: Session, article_id: int, ref: str) -> ArticleImage | RuntimeKV | 
     return db.get(RuntimeKV, f"ai_image:{article_id}:{name}")
 
 
-def release(
-    db: Session, article_id: int, previous: str, current: str, variants: list[dict],
-) -> set[str]:
-    """Only remove files detached by this edit. Never sweep uninserted gallery items."""
-    before = references(article_id, previous)
-    after = references(article_id, current)
-    removed = before - after
-    if not removed:
-        return set()
+def draft_references(article_id: int, body: str, variants: list[dict]) -> set[str]:
+    refs = references(article_id, body)
     for variant in variants:
-        removed -= references(article_id, variant["content_markdown"])
+        refs.update(references(article_id, variant["content_markdown"]))
+    return refs
+
+
+def release(
+    db: Session, article_id: int, candidates: set[str], current: str, variants: list[dict],
+    *, allow_undo: bool,
+) -> set[str]:
+    """Only remove detached files from the supplied draft. Never sweep uninserted gallery items."""
+    if not candidates:
+        return set()
+    removed = candidates - draft_references(article_id, current, variants)
     if not removed:
         return set()
 
@@ -178,11 +182,10 @@ def release(
         gallery.value = {"items": [i for i in items if i not in discarded]}
         gallery.updated_at = utcnow()
 
-    for ref in removed:
+    if allow_undo and len(removed) == 1:
+        ref = next(iter(removed))
         row = _file(db, article_id, ref)
-        if not row:
-            continue
-        if len(removed) == 1:
+        if row:
             # Undo bytes live only in the browser. Keep enough metadata to verify
             # a restore without allowing the endpoint to accept arbitrary uploads.
             binary = isinstance(row, ArticleImage)
@@ -191,7 +194,18 @@ def release(
                 "ref": ref, "digest": hashlib.sha256(data).hexdigest(),
                 "mime": row.mime if binary else None, "gallery": discarded,
             }, updated_at=utcnow()))
-        db.delete(row)
+    # A full rewrite can detach many large images. Delete by key without reading the blobs.
+    assets = [ref.removeprefix("assets/") for ref in removed if ref.startswith("assets/")]
+    generated = [
+        f"ai_image:{article_id}:{ref.removeprefix('images/')}"
+        for ref in removed if ref.startswith("images/")
+    ]
+    if assets:
+        db.execute(delete(ArticleImage).where(
+            ArticleImage.article_id == article_id, ArticleImage.key.in_(assets),
+        ))
+    if generated:
+        db.execute(delete(RuntimeKV).where(RuntimeKV.key.in_(generated)))
     return removed
 
 

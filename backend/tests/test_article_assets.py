@@ -13,7 +13,7 @@ from app.core.llm import OpenAICompatibleLLMClient
 from app.core.models import ArticleImage, Material, ReportImages, RuntimeKV
 from app.main import app
 from app.modules.studio import article_assets, service
-from app.modules.studio.schemas import StudioGenerateRequest
+from app.modules.studio.schemas import StudioGenerateRequest, StudioRegenerateRequest
 
 BASE = "/api/v1/studio"
 URL = "https://media.example.org/chart.png?a=1&b=2"
@@ -223,3 +223,89 @@ def test_late_streamed_variant_rearchives_removed_file(client, payload, monkeypa
     url = f"{BASE}/articles/{result['id']}/assets/{article_assets.key(URL)}"
     assert client.get(url).content == png()
     assert all(url in v["content_markdown"] for v in current["draft_variants"][1:])
+
+
+def test_full_rewrite_releases_images_from_inactive_angles_only(client, with_images, payload):
+    article, path, reused = with_images
+    aid = article["id"]
+    old = client.post(path + "/assets", json={"url": SECOND}).json()["data"]["url"]
+    generated = f"http://testserver{path}/images/img_old"
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        db.add(RuntimeKV(key=f"ai_image:{aid}:img_old", value={"data": base64.b64encode(png()).decode()}))
+        db.add(RuntimeKV(key=f"studio_images:{aid}", value={"items": [
+            {"id": "img_old", "image_url": generated},
+            {"id": "unused", "image_url": f"http://testserver{path}/images/unused"},
+        ]}))
+        db.commit()
+    assert client.put(path, json={"content_markdown": f"![]({old})\n\n![]({generated})"}).is_success
+    assert client.post(path + "/select-variant", json={"variant_id": "var_2"}).is_success
+    assert client.get(old).is_success and client.get(generated).is_success
+    result = client.post(path + "/regenerate", json=payload).json()["data"]
+    assert len(result["draft_variants"]) == 3
+    assert set(result["released_images"]) == {f"assets/{article_assets.key(SECOND)}", "images/img_old"}
+    assert client.get(old).status_code == client.get(generated).status_code == 404
+    assert client.get(reused).content == png()
+    assert [i["id"] for i in client.get(path + "/images").json()["data"]] == ["unused"]
+
+
+def test_stream_cleanup_waits_for_last_angle_and_preserves_edits(client, with_images, monkeypatch):
+    article, path, late = with_images
+    edited = client.post(path + "/assets", json={"url": SECOND}).json()["data"]["url"]
+    unused = f"http://testserver{path}/images/img_old"
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        db.add(RuntimeKV(key=f"ai_image:{article['id']}:img_old", value={
+            "data": base64.b64encode(png()).decode(),
+        }))
+        db.commit()
+    assert client.put(path, json={"content_markdown": f"![]({edited})\n\n![]({unused})"}).is_success
+    events = []
+
+    def layout(body, *_args, **_kwargs):
+        return f"结尾\n\n![]({URL})" if body.startswith("var_3") else body
+
+    def receive(event):
+        events.append(event)
+        assert client.get(unused).status_code == (200 if len(events) < 3 else 404)
+        assert client.get(late).content == client.get(edited).content == png()
+        if "article" in event:
+            assert late not in event["article"]["content_markdown"]
+            assert client.put(path, json={"content_markdown": f"手动编辑\n\n![]({edited})"}).is_success
+        elif len(events) == 2:
+            assert client.post(path + "/select-variant", json={"variant_id": event["variant"]["id"]}).is_success
+
+    monkeypatch.setattr(service, "insert_images", layout)
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        asyncio.run(service.regenerate_article_draft(
+            db, article["id"], StudioRegenerateRequest(), receive, asset_origin="http://testserver",
+        ))
+    assert len(events) == 3 and late in events[-1]["variant"]["content_markdown"]
+    assert events[-1]["released_images"] == ["images/img_old"]
+    current = client.get(BASE + "/context", params={"article_id": article["id"]}).json()["data"]["article"]
+    assert current["selected_variant_id"] == events[1]["variant"]["id"]
+    assert "手动编辑" in current["draft_variants"][0]["content_markdown"]
+
+
+def test_interrupted_rewrite_defers_cleanup_until_successful_retry(client, with_images, monkeypatch):
+    _, path, old = with_images
+    adapter = service.get_llm_client()
+    original = adapter._call_json
+
+    async def fail_last(system, user, **kwargs):
+        if json.loads(user)["variant_id"] == "var_3":
+            raise httpx.ReadTimeout("timeout")
+        return await original(system, user, **kwargs)
+
+    monkeypatch.setattr(adapter, "_call_json", fail_last)
+    request = {"report_image_ids": ["b" * 64]}
+    endpoint = path + "/regenerate?stream=true"
+    partial = [json.loads(line) for line in client.post(endpoint, json=request).iter_lines() if line]
+    assert len(partial) == 3 and partial[-1] == {"done": True}
+    assert client.get(old).content == png()
+    assert client.put(path, json={"content_markdown": "重试前保存"}).is_success
+    monkeypatch.setattr(adapter, "_call_json", original)
+    complete = [json.loads(line) for line in client.post(endpoint, json=request).iter_lines() if line]
+    assert len(complete) == 4
+    assert "released_images" not in complete[0]["article"] and "released_images" not in complete[1]
+    assert complete[2]["released_images"] == [f"assets/{article_assets.key(URL)}"]
+    assert client.get(old).status_code == 404
+    assert client.get(path + "/assets/" + article_assets.key(SECOND)).content == png()

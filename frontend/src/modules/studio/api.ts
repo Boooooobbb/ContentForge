@@ -25,7 +25,7 @@ export interface ReportOriginal {
 }
 
 export async function archiveReportImage(articleId: number, image: ReportOriginal) {
-  if (image.archived_url) return image.archived_url;
+  // A picker opened while writing may outlive the previous draft's archived copy.
   const { data } = await requestData<{url: string}>(`/studio/articles/${articleId}/assets`, {
     method: 'POST',
     body: JSON.stringify({ url: image.url, report_key: image.report_key }),

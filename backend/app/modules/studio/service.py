@@ -147,22 +147,32 @@ def _copy_variant_to_article(article: Article, variant: dict[str, Any]) -> None:
         setattr(article, field, variant[field])
 
 
-def _save_variants(
+def _save_generated_variants(
     db: Session,
-    article_id: int,
+    article: Article,
     selected_variant_id: str | None,
     variants: list[dict[str, Any]],
     writing_controls: dict[str, str],
-) -> None:
-    _write_studio_state(
-        db,
-        _variants_key(article_id),
-        {
-            "selected_variant_id": selected_variant_id,
-            "items": variants,
-            "writing_controls": writing_controls,
-        },
-    )
+    expected_count: int,
+    previous_images: set[str] | None = None,
+) -> set[str]:
+    """Commit cleanup with the last requested variant, under the article lock."""
+    state: dict[str, Any] = {
+        "selected_variant_id": selected_variant_id,
+        "items": variants,
+        "writing_controls": writing_controls,
+    }
+    removed = set()
+    if previous_images:
+        if len(variants) == expected_count:
+            removed = article_assets.release(
+                db, article.id, previous_images, article.content_markdown, variants, allow_undo=False,
+            )
+        else:
+            # A failed or interrupted stream can be retried on a different server.
+            state["pending_images"] = sorted(previous_images)
+    _write_studio_state(db, _variants_key(article.id), state)
+    return removed
 
 
 def _writing_controls(state: dict[str, Any]) -> dict[str, str]:
@@ -652,10 +662,16 @@ async def _generate_variants(
         _store_variant_images(db, article.id, [variant], batch)
         items.append(variant)
         items.sort(key=lambda item: item["id"])
-        _save_variants(db, article.id, state["selected_variant_id"], items, _writing_controls(state))
+        removed = _save_generated_variants(
+            db, article, state["selected_variant_id"], items, _writing_controls(state),
+            variant_count, set(state.get("pending_images", [])),
+        )
         writing_memory.remember_variant(db, article, variant)
         db.commit()
-        emit({"variant": variant})
+        event: dict[str, Any] = {"variant": variant}
+        if removed:
+            event["released_images"] = sorted(removed)
+        emit(event)
 
     try:
         if single_draft:
@@ -901,7 +917,7 @@ async def generate_article_draft(
         _store_variant_images(db, article.id, variants, batch)
         article.content_markdown = selected["content_markdown"]
         writing_memory.remember_draft(db, article, template, variants)
-        _save_variants(db, article.id, selected["id"], variants, writing_controls)
+        _save_generated_variants(db, article, selected["id"], variants, writing_controls, payload.variant_count)
         db.commit()
         db.refresh(article)
         return _serialize_article(db, article)
@@ -999,6 +1015,11 @@ async def regenerate_article_draft(
     def save_first(variants: list[dict[str, Any]], batch: article_assets.ImageBatch) -> dict[str, Any]:
         selected = variants[0]
         article = _lock_article(db, article_id, original_updated_at)
+        old = _read_studio_state(db, _variants_key(article_id))
+        previous_images = article_assets.draft_references(
+            article_id, article.content_markdown, _state_items(old)
+        )
+        previous_images.update(old.get("pending_images", []))
         _store_variant_images(db, article_id, variants, batch)
         article.template_id = template.id
         _copy_variant_to_article(article, selected)
@@ -1007,11 +1028,16 @@ async def regenerate_article_draft(
         article.updated_at = utcnow()
 
         writing_memory.remember_draft(db, article, template, variants)
-        _save_variants(db, article.id, selected["id"], variants, writing_controls)
+        removed = _save_generated_variants(
+            db, article, selected["id"], variants, writing_controls, payload.variant_count, previous_images
+        )
         _write_studio_state(db, _annotations_key(article.id), {"items": []})
         db.commit()
         db.refresh(article)
-        return _serialize_article(db, article)
+        result = _serialize_article(db, article)
+        if removed:
+            result["released_images"] = sorted(removed)
+        return result
 
     return await _generate_variants(
         db=db, save_first=save_first, emit=emit, asset_origin=asset_origin, article_id=article_id,
@@ -1071,7 +1097,7 @@ async def save_article_edits(
         selected.update({field: getattr(article, field) for field in _VARIANT_EDIT_FIELDS})
         writing_controls = _writing_controls(state)
         _refresh_variant_quality(db, article, selected, writing_controls["length_preset"])
-        _save_variants(db, article_id, selected["id"], variants, writing_controls)
+        _write_studio_state(db, _variants_key(article_id), {**state, "items": variants})
     return _commit_editor_changes(db, article, previous, variants, restored=restore_data is not None)
 
 
@@ -1079,7 +1105,10 @@ def _commit_editor_changes(
     db: Session, article: Article, previous: str, variants: list[dict], *, restored: bool = False,
 ) -> dict[str, Any]:
     article_id = article.id
-    removed = article_assets.release(db, article_id, previous, article.content_markdown, variants)
+    removed = article_assets.release(
+        db, article_id, article_assets.references(article_id, previous),
+        article.content_markdown, variants, allow_undo=True,
+    )
     db.commit()
     result = _serialize_article(db, article)
     if removed or restored:
@@ -1111,7 +1140,9 @@ async def select_article_variant(
     previous = article.content_markdown
     _copy_variant_to_article(article, target)
     article.updated_at = utcnow()
-    _save_variants(db, article_id, target["id"], variants, writing_controls)
+    _write_studio_state(db, _variants_key(article_id), {
+        **state, "selected_variant_id": target["id"], "items": variants,
+    })
     return _commit_editor_changes(db, article, previous, variants)
 
 
@@ -1282,7 +1313,7 @@ def _persist_annotation_revisions(
         target["content_markdown"] = content_markdown
         writing_controls = _writing_controls(variant_state)
         _refresh_variant_quality(db, article, target, writing_controls["length_preset"])
-        _save_variants(db, article_id, active_variant_id, variants, writing_controls)
+        _write_studio_state(db, _variants_key(article_id), {**variant_state, "items": variants})
     article.updated_at = utcnow()
     writing_memory.record_ai_edits(db, article, variant_id, original_annotations, annotations)
     _write_studio_state(db, _annotations_key(article_id), {"items": annotations})

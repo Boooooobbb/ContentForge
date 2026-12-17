@@ -1,6 +1,13 @@
-import type { Article, DraftVariant } from '@/shared/types';
+import type { Article, DraftVariant, StudioGeneratedImage } from '@/shared/types';
 
-type DraftEvent = { article: Article } | { variant: DraftVariant } | { done: true } | { error: string };
+type ReleasedImages = { released_images?: string[] };
+type DraftEvent = { article: Article & ReleasedImages } | ({ variant: DraftVariant } & ReleasedImages)
+  | { done: true } | { error: string };
+
+export function remainingImages(images: StudioGeneratedImage[], articleId: number, released: string[]) {
+  const paths = new Set(released.map(ref => `/api/v1/studio/articles/${articleId}/${ref}`));
+  return images.filter(image => !paths.has(image.image_url.replace(/^https?:\/\/[^/]+/, '').split(/[?#]/, 1)[0]));
+}
 
 export async function* readDraftEvents(response: Response) {
   if (!response.body) throw new Error('未收到稿件内容');
