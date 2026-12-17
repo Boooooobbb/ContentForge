@@ -55,6 +55,65 @@ TEMPLATE = {
 CONTROLS = {"length_preset": "deep", "style_preset": "sharp"}
 
 
+def test_wechat_drafts_use_facts_without_feed_byline_or_duplicated_summary():
+    fact = "单次处理从三十分钟缩短到二十分钟。"
+    materials = [
+        {
+            "id": 41,
+            "title": "处理流程更新",
+            "tags": ["AIHOT 报道", "媒体报道"],
+            "source_name": "示例周刊",
+            "url": "https://weekly.example/news",
+            "summary": fact,
+            "content": f"12-17 06:01（北京时间） · 示例周刊 · 媒体报道。AIHOT 报道摘要：{fact}",
+        },
+        {
+            "id": 42,
+            "title": "新版说明",
+            "tags": ["AIHOT 报道", "一手发布"],
+            "summary": "五位编辑参加测试。",
+            "content": "测试不含人工终审时间。",
+        },
+    ]
+    before = llm._draft_citations(materials)
+    bundles = [prompts.build_draft_prompt(TOPIC, materials, TEMPLATE)]
+    bundles.extend(
+        prompts.build_variant_prompt(i, TOPIC, materials, TEMPLATE, instruction="写给一线编辑")
+        for i in range(3)
+    )
+    for bundle in bundles:
+        assert "围绕一个读者问题" in bundle.system_prompt
+        assert "禁止逐家复述报道" in bundle.system_prompt
+        assert "分别注明出处" not in bundle.system_prompt
+        assert "交代不同信源的共识与分歧" not in bundle.user_prompt
+        assert bundle.user_prompt.count(fact) == 1
+        assert "测试不含人工终审时间。" in bundle.user_prompt
+        assert "一手发布" in bundle.user_prompt
+        for metadata in ("示例周刊", "weekly.example", "06:01", "AIHOT 报道摘要"):
+            assert metadata not in bundle.user_prompt
+    for bundle in bundles[1:]:
+        payload = json.loads(bundle.user_prompt)
+        assert payload["instruction"] == "写给一线编辑"
+        assert [item["ref_index"] for item in payload["materials"]] == [1, 2]
+    assert llm._draft_citations(materials) == before
+    assert before[0]["source_name"] == "示例周刊" and before[0]["material_id"] == 41
+
+
+def test_draft_input_preserves_sparse_references_and_full_text_without_summary():
+    materials = [
+        {**MATERIALS[0], "ref_index": 3},
+        {
+            "tags": ["AIHOT 报道", "一手发布"],
+            "ref_index": 8,
+            "content": "12-16 09:20（北京时间） · 发布方 · 一手发布。AIHOT 报道摘要：明年才开放。",
+        },
+    ]
+    payload = json.loads(prompts.build_variant_prompt(0, TOPIC, materials, TEMPLATE).user_prompt)
+    regular, report = payload["materials"]
+    assert regular == prompts.index_materials_for_prompt(materials)[0]
+    assert report["ref_index"] == 8 and report["content"] == "明年才开放。"
+
+
 def test_default_wechat_length_for_every_generation_path() -> None:
     standard = prompts.LENGTH_PRESETS["standard"]
     assert standard["word_range"] == (3800, 4200)
@@ -145,7 +204,8 @@ def test_variant_prompt_preserves_json_contract_and_uses_the_requested_angle() -
     assert payload["writing_controls"] == CONTROLS
     assert payload["variant_id"] == "var_2"
     assert payload["angle_summary"] == prompts.VARIANT_BLUEPRINTS[1]["angle_summary"]
-    assert "反常识判断" in payload["editorial_brief"]
+    assert payload["angle_summary"] in payload["editorial_brief"]
+    assert "不要为制造冲突虚构流行观点" in payload["editorial_brief"]
     assert [item["ref_index"] for item in payload["materials"]] == [1, 2]
     assert payload["materials"][1]["content"] == MATERIALS[1]["content"]
     assert MATERIALS[1]["content"] not in payload["editorial_brief"]
