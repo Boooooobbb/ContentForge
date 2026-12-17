@@ -83,6 +83,7 @@ interface DraftEditorPaneProps {
   activeRefIndex: number | null;
   focusMode: boolean;
   isGenerating: boolean;
+  pendingVariants: boolean;
   variants: DraftVariant[];
   selectedVariantId: string | null;
   switchingVariant: boolean;
@@ -114,6 +115,7 @@ export function DraftEditorPane({
   activeRefIndex,
   focusMode,
   isGenerating,
+  pendingVariants,
   variants,
   selectedVariantId,
   switchingVariant,
@@ -318,7 +320,7 @@ export function DraftEditorPane({
         <div className="mx-auto flex w-full max-w-[680px] flex-1 flex-col justify-center">
           <EmptyState
             title="尚未起草初稿 · 选好左侧素材与模板即可开始"
-            description="根据所选素材和结构模板起草。生成后可直接编辑正文或预览图文排版。"
+            description={isGenerating ? '三套方案正在同时起草，最先完成的一套会自动打开。' : '根据所选素材和结构模板起草。生成后可直接编辑正文或预览图文排版。'}
             action={
               <Button
                 variant="primary"
@@ -448,6 +450,7 @@ export function DraftEditorPane({
 
         {variants.length > 0 && (
           <DraftVariantsBar
+            pending={pendingVariants}
             variants={variants}
             selectedVariantId={selectedVariantId}
             switchingVariant={switchingVariant}

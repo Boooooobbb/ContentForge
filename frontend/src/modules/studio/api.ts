@@ -1,5 +1,6 @@
 import { dedupeInFlight, getCached, setCached } from '@/shared/cache';
-import { requestData } from '@/shared/api';
+import { API_BASE, extractErrorMessage, requestData } from '@/shared/api';
+import { readDraftEvents } from './draftStream';
 import type {
   Article,
   ArticleAnnotation,
@@ -105,27 +106,24 @@ export async function fetchStudioMaterialDetail(
     `/sources/materials/${materialId}`);
 }
 
-export async function generateStudioDraft(
-  payload: GenerateDraftPayload
-): Promise<{ data: Article }> {
-  return requestData<Article>(
-    '/studio/generate', {
-      method: 'POST',
-      body: JSON.stringify({ ...payload, variant_count: 3 }),
-    },
-  );
-}
-
-export async function regenerateStudioArticle(
-  articleId: number,
-  payload: RegenerateArticlePayload
-): Promise<{ data: Article }> {
-  return requestData<Article>(
-    `/studio/articles/${articleId}/regenerate`, {
-      method: 'POST',
-      body: JSON.stringify({ ...payload, variant_count: 3 }),
-    },
-  );
+export async function startStudioDraft(
+  payload: GenerateDraftPayload | RegenerateArticlePayload,
+  articleId?: number,
+) {
+  const path = articleId ? `articles/${articleId}/regenerate` : 'generate';
+  const response = await fetch(`${API_BASE}/studio/${path}?stream=true`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...payload, variant_count: 3 }),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(extractErrorMessage(error, `请求失败（HTTP ${response.status}）`));
+  }
+  const events = readDraftEvents(response);
+  const first = await events.next();
+  if (first.done || !('article' in first.value)) throw new Error('未收到可用初稿');
+  return { data: first.value.article, events };
 }
 
 export async function saveStudioArticle(

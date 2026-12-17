@@ -13,7 +13,7 @@ function resolveUrl(path: string): string {
   return `${API_BASE}${normalized}`;
 }
 
-function extractErrorMessage(payload: unknown, fallback: string): string {
+export function extractErrorMessage(payload: unknown, fallback: string): string {
   if (typeof payload === 'object' && payload !== null) {
     const record = payload as Record<string, unknown>;
     if (typeof record.message === 'string' && record.message.trim()) {

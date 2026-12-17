@@ -27,6 +27,7 @@ interface StudioInspectorPaneProps {
   draftOutline: string[];
   personalViewpoint: string;
   isRegenerating: boolean;
+  pendingVariants: boolean;
   actionsDisabled: boolean;
   activeTab: StudioInspectorTab;
   annotationPanel: StudioAnnotationsPanelProps;
@@ -58,6 +59,7 @@ export function StudioInspectorPane({
   draftOutline,
   personalViewpoint,
   isRegenerating,
+  pendingVariants,
   actionsDisabled,
   activeTab,
   annotationPanel,
@@ -212,7 +214,7 @@ export function StudioInspectorPane({
             <DraftQualityCard
               qualityReport={qualityReport ?? article.quality_report}
               editorialPlan={editorialPlan ?? article.editorial_plan}
-              actionsDisabled={actionsDisabled}
+              actionsDisabled={actionsDisabled || pendingVariants}
               isRegenerating={isRegenerating}
               onQuickPolish={onRegenerateWithInstruction}
             />
@@ -249,7 +251,7 @@ export function StudioInspectorPane({
                   variant="primary"
                   size="sm"
                   loading={isRegenerating}
-                  disabled={actionsDisabled || !microInstruction.trim()}
+                  disabled={actionsDisabled || pendingVariants || !microInstruction.trim()}
                   onClick={handleConfirmInstruction}
                   className="w-full"
                 >
@@ -290,7 +292,7 @@ export function StudioInspectorPane({
                     variant="outline"
                     size="sm"
                     loading={isRegenerating}
-                    disabled={actionsDisabled}
+                    disabled={actionsDisabled || pendingVariants}
                     onClick={handleConfirmSwitchTemplate}
                     className="w-full"
                   >

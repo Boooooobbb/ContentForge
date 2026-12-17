@@ -7,7 +7,7 @@ import json
 import logging
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -124,6 +124,7 @@ class LLMClient(ABC):
         length_preset: str = "standard",
         style_preset: str = "balanced",
         image_parts: list[dict[str, Any]] | None = None,
+        on_variant: Callable[[dict[str, Any]], None] | None = None,
     ) -> list[dict[str, Any]]:
         """Generate full drafts from up to three distinct editorial angles."""
 
@@ -864,6 +865,7 @@ class OpenAICompatibleLLMClient(LLMClient):
         length_preset: str = "standard",
         style_preset: str = "balanced",
         image_parts: list[dict[str, Any]] | None = None,
+        on_variant: Callable[[dict[str, Any]], None] | None = None,
     ) -> list[dict[str, Any]]:
         count = max(1, min(3, variant_count))
         forbidden = template.get("forbidden_words") or []
@@ -901,28 +903,32 @@ class OpenAICompatibleLLMClient(LLMClient):
         variants: dict[int, dict[str, Any]] = {}
         errors: dict[int, Exception] = {}
         seen_bodies: set[str] = set()
-        pending = list(range(count))
-        for _ in range(2):
-            results = await asyncio.gather(
-                *(generate_slot(index) for index in pending), return_exceptions=True
-            )
-            for index, result in zip(pending, results, strict=True):
-                if isinstance(result, Exception):
-                    errors[index] = result
-                elif isinstance(result, BaseException):
-                    raise result
-                elif result["content_markdown"] in seen_bodies:
-                    errors[index] = ValueError("LLM draft variants must have distinct bodies")
-                else:
-                    variants[index] = result
-                    seen_bodies.add(result["content_markdown"])
-                    errors.pop(index, None)
-            pending = [
-                i for i, error in errors.items()
-                if not (image_parts and isinstance(error, HTTPException))
-            ]
-            if not pending:
-                break
+
+        async def run_slot(index: int) -> None:
+            for attempt in range(2):
+                try:
+                    result = await generate_slot(index)
+                    if result["content_markdown"] in seen_bodies:
+                        raise ValueError("LLM draft variants must have distinct bodies")
+                except Exception as exc:  # noqa: BLE001 - isolate failures to this angle
+                    if attempt or (image_parts and isinstance(exc, HTTPException)):
+                        errors[index] = exc
+                        return
+                    continue
+                variants[index] = result
+                seen_bodies.add(result["content_markdown"])
+                # Persistence failures must never trigger another paid model request.
+                if on_variant:
+                    on_variant(result)
+                return
+
+        tasks = [asyncio.create_task(run_slot(i)) for i in range(count)]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
         if errors:
             logger.warning("LLM draft variants failed for slots %s (model=%s)", list(errors), self.model)

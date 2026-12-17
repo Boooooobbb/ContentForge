@@ -26,6 +26,7 @@ import {
   type Article,
   type ArticleAnnotation,
   type ArticleStatus,
+  type DraftVariant,
   type Material,
   type StudioContext,
   type StudioGeneratedImage,
@@ -44,9 +45,8 @@ import {
   fetchStudioContext,
   fetchStudioMaterialDetail,
   fetchTopicsForStudio,
-  generateStudioDraft,
   generateStudioImage,
-  regenerateStudioArticle,
+  startStudioDraft,
   resolveStudioAnnotationRange,
   saveStudioArticle,
   selectStudioArticleVariant,
@@ -55,6 +55,7 @@ import {
   type SaveArticlePayload,
 } from './api';
 import { draftCharCount, insertImage } from './components/previewImages';
+import { mergeDraftVariants } from './draftStream';
 import { DraftEditorPane, type FocusSelectionRequest } from './components/DraftEditorPane';
 import { SourceTracePane } from './components/SourceTracePane';
 import { FocusAnnotationsDrawer, type StudioAnnotationsPanelProps } from './components/StudioAnnotationsPanel';
@@ -248,6 +249,10 @@ export function StudioPage() {
   // Async action states
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
+  const [progress, setProgress] = useState<{
+    variants: DraftVariant[];
+    pending: boolean;
+  } | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isSwitchingVariant, setIsSwitchingVariant] = useState(false);
   const [isCreatingAnnotation, setIsCreatingAnnotation] = useState(false);
@@ -273,11 +278,14 @@ export function StudioPage() {
     isExportingWechat || isSwitchingVariant || isCreatingAnnotation || applyingAnnotationId !== null ||
     isApplyingAllAnnotations || annotationAction !== null;
   const selectedVariantId = article?.selected_variant_id ?? null;
-  const draftVariants = useMemo(() => (article?.draft_variants ?? []).map((variant) =>
-    variant.id === selectedVariantId
-      ? { ...variant, title: draftTitle, outline: draftOutline, content_markdown: draftMarkdown }
-      : variant,
-  ), [article?.draft_variants, selectedVariantId, draftTitle, draftOutline, draftMarkdown]);
+  const draftVariants = useMemo(() => {
+    return mergeDraftVariants(article?.draft_variants, progress?.variants).map(variant =>
+      variant.id === selectedVariantId
+        ? { ...variant, title: draftTitle, outline: draftOutline, content_markdown: draftMarkdown }
+        : variant,
+    );
+  }, [progress, article?.draft_variants, selectedVariantId, draftTitle, draftOutline, draftMarkdown]);
+  const pendingVariants = Boolean(progress?.pending && draftVariants.length < 3);
   const activeVariant = useMemo(
     () => draftVariants.find((v) => v.id === selectedVariantId),
     [draftVariants, selectedVariantId],
@@ -345,6 +353,7 @@ export function StudioPage() {
   const loadContext = useCallback(
     async (opts: { topicId?: number | null; articleId?: number | null }, signal: AbortSignal) => {
       contextVersion.current += 1;
+      setProgress(null);
       const cacheKey = makeStudioCacheKey(opts.topicId ?? null, opts.articleId ?? null);
       const cached = getCached<StudioPageCache>(cacheKey);
       if (cached) {
@@ -383,7 +392,7 @@ export function StudioPage() {
   );
 
   useEffect(() => {
-    // Newly generated drafts already have a complete response. Do not refetch it
+    // The first available variant is already in the editor. Do not refetch it
     // over edits made while the URL changes from a topic to the saved article.
     if (queryArticleId && queryArticleId === createdArticleId.current) {
       createdArticleId.current = null;
@@ -535,8 +544,32 @@ export function StudioPage() {
     setMobilePane('left');
   };
 
+  const followDraft = async ({ data, events }: Awaited<ReturnType<typeof startStudioDraft>>) => {
+    const version = contextVersion.current;
+    const variants = [...(data.draft_variants ?? [])];
+    setProgress({ variants: [...variants], pending: true });
+    try {
+      for await (const event of events) {
+        invalidateCache('studio:ctx:');
+        invalidateCache('articles:');
+        if (version !== contextVersion.current || !('variant' in event)) continue;
+        variants.push(event.variant);
+        setProgress({ variants: [...variants], pending: true });
+      }
+      if (version === contextVersion.current && variants.length < 3) {
+        setFeedback({ variant: 'warning', message: `已保存 ${variants.length} 套初稿，其余方案未生成成功。` });
+      }
+    } catch (err) {
+      if (version === contextVersion.current) {
+        setFeedback({ variant: 'warning', message: err instanceof Error ? err.message : '连接中断，已完成的方案已保存。' });
+      }
+    } finally {
+      if (version === contextVersion.current) setProgress({ variants, pending: false });
+    }
+  };
+
   const handleGenerateDraft = async () => {
-    if (actionsDisabled || timeline.recommending) return;
+    if (actionsDisabled || pendingVariants || timeline.recommending) return;
     if (!topic) {
       setFeedback({
         variant: 'warning',
@@ -575,13 +608,14 @@ export function StudioPage() {
       };
 
       const res = article
-        ? await regenerateStudioArticle(article.id, inputs)
-        : await generateStudioDraft({ ...inputs, topic_id: topic.id });
+        ? await startStudioDraft(inputs, article.id)
+        : await startStudioDraft({ ...inputs, topic_id: topic.id });
       if (!isCurrentMutation()) return;
       invalidateCache('studio:');
       invalidateCache('articles:');
       invalidateCache('topics:');
       applyArticleToEditor(res.data);
+      void followDraft(res);
       if (!article) {
         createdArticleId.current = res.data.id;
         const next = new URLSearchParams(searchParams);
@@ -593,7 +627,7 @@ export function StudioPage() {
       setMobilePane('center');
       setFeedback({
         variant: 'success',
-        message: `已生成 ${res.data.draft_variants?.length || 1} 套初稿方案（v${res.data.generation_count}）。` + imageFeedback(res.data),
+        message: `初稿已保存（v${res.data.generation_count}），可以开始编辑。` + imageFeedback(res.data),
       });
     } catch (err) {
       if (!isCurrentMutation()) return;
@@ -611,15 +645,14 @@ export function StudioPage() {
       setFeedback({ variant: 'error', message: '请至少选择一条参考素材。' });
       return;
     }
-    if (!article || actionsDisabled || timeline.recommending || !startArticleMutation()) return;
+    if (!article || actionsDisabled || pendingVariants || timeline.recommending || !startArticleMutation()) return;
     const targetTemplate =
       activeTemplates.find((t) => t.id === nextTemplateId) ?? selectedTemplate;
 
     setIsRegenerating(true);
     setFeedback(null);
     try {
-      const res = await regenerateStudioArticle(
-        article.id,
+      const res = await startStudioDraft(
         {
           template_id: nextTemplateId ?? undefined,
           personal_viewpoint: personalViewpoint.trim(),
@@ -629,13 +662,15 @@ export function StudioPage() {
           length_preset: lengthPreset,
           style_preset: stylePreset,
           memory_id: useMemory ? memoryId : undefined,
-        }
+        },
+        article.id,
       );
       if (!isCurrentMutation()) return;
       invalidateCache('studio:');
       invalidateCache('articles:');
       if (nextTemplateId !== null) setSelectedTemplateId(nextTemplateId);
       applyArticleToEditor(res.data);
+      void followDraft(res);
       setFeedback({
         variant: 'success',
         message: (instruction
@@ -1495,11 +1530,11 @@ export function StudioPage() {
                       variant="primary"
                       size="md"
                       loading={isGenerating}
-                      disabled={actionsDisabled || timeline.recommending}
+                      disabled={actionsDisabled || pendingVariants || timeline.recommending}
                       onClick={() => void handleGenerateDraft()}
                       className="w-full"
                     >
-                      {article ? '按当前选择重生成 3 套方案' : '生成 3 套初稿方案'}
+                      {pendingVariants ? '其余方案生成中…' : article ? '按当前选择重生成 3 套方案' : '生成 3 套初稿方案'}
                     </Button>
                   </div>
                 </div>
@@ -1528,6 +1563,7 @@ export function StudioPage() {
               focusMode={focusMode}
               isGenerating={isGenerating}
               variants={draftVariants}
+              pendingVariants={pendingVariants}
               selectedVariantId={selectedVariantId}
               switchingVariant={isSwitchingVariant}
               annotations={activeVariantAnnotations}
@@ -1570,6 +1606,7 @@ export function StudioPage() {
                 draftOutline={draftOutline}
                 personalViewpoint={personalViewpoint}
                 isRegenerating={isRegenerating}
+                pendingVariants={pendingVariants}
                 actionsDisabled={actionsDisabled || timeline.recommending}
                 activeTab={rightTab}
                 annotationPanel={annotationPanel}

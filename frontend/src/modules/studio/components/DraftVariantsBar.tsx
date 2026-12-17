@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { Button } from '@/shared/components/ui';
 import type { DraftVariant } from '@/shared/types';
 import { draftCharCount } from './previewImages';
@@ -10,6 +10,7 @@ interface DraftVariantsBarProps {
   switchingVariant: boolean;
   disabled: boolean;
   inline?: boolean;
+  pending: boolean;
   onSelectVariant: (variantId: string) => Promise<boolean>;
 }
 
@@ -34,6 +35,7 @@ export function DraftVariantsBar({
   switchingVariant,
   disabled,
   inline = false,
+  pending,
   onSelectVariant,
 }: DraftVariantsBarProps) {
   const [comparisonOpen, setComparisonOpen] = useState(false);
@@ -56,7 +58,14 @@ export function DraftVariantsBar({
       }
     >
       <div aria-label="初稿方案" role="group" className="flex flex-wrap items-center gap-1">
-        {variants.map((variant) => {
+        {(pending ? ['var_1', 'var_2', 'var_3'] : variants.map(v => v.id)).map((id, index) => {
+          const variant = variants.find(v => v.id === id);
+          if (!variant) return (
+            <span key={id} className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#d1d1cd] px-2 py-0.5 text-[12px] text-[#72706b]">
+              <Loader2 size={12} className="animate-spin" aria-hidden />
+              方案 {'ABC'[index]}<span className="sr-only">生成中</span>
+            </span>
+          );
           const active = variant.id === selectedVariantId;
           return (
             <button

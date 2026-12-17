@@ -6,6 +6,7 @@ import html as html_lib
 import inspect
 import re
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -427,8 +428,14 @@ def _normalize_citations(
     ]
 
 
+DraftEmitter = Callable[[dict[str, Any]], None]
+
+
 async def _generate_variants(
     *,
+    db: Session,
+    save_first: Callable[[list[dict[str, Any]]], dict[str, Any]],
+    emit: DraftEmitter | None,
     topic: dict[str, Any],
     materials: list[Material],
     images: list[ReportImage],
@@ -440,7 +447,7 @@ async def _generate_variants(
     fallback_title: str,
     length_preset: str,
     style_preset: str,
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     client = get_llm_client()
     if any("AIHOT 报道" in (m.tags or []) for m in materials):
         topic = {**topic, "one_line_summary": "", "why_worth_writing": ""}
@@ -475,17 +482,8 @@ async def _generate_variants(
             )
         ):
             args[name] = value
-    if single_draft:
-        draft = await generate(**args)
-        label, angle_summary = DRAFT_VARIANT_ANGLES[0]
-        drafts = [{**draft, "id": "var_1", "label": label, "angle_summary": angle_summary}]
-    else:
-        drafts = await generate(**args, variant_count=variant_count)
-    if not drafts:
-        raise HTTPException(status_code=502, detail="模型未返回可用的稿件方案")
 
-    variants = []
-    for draft in drafts:
+    def prepare(draft: dict[str, Any]) -> dict[str, Any]:
         title_options = [
             str(option).strip()
             for option in (draft.get("title_options") or [])
@@ -524,8 +522,53 @@ async def _generate_variants(
         variant["quality_report"] = _quality_report(
             variant, template, personal_viewpoint, length_preset, audit
         )
-        variants.append(variant)
-    return variants
+        return variant
+
+    first: dict[str, Any] | None = None
+
+    def publish(draft: dict[str, Any]) -> None:
+        nonlocal first
+        assert emit is not None
+        variant = prepare(draft)
+        if first is None:
+            first = save_first([variant])
+            db.rollback()  # Release the read transaction opened by serialization.
+            emit({"article": first})
+            return
+
+        # A save or variant switch may have committed since the first result.
+        # Lock and merge into the latest state without touching the editor's revision.
+        article = _lock_article(db, first["id"])
+        if article.generation_count != first["generation_count"]:
+            raise HTTPException(409, "稿件已重新生成，已停止添加旧方案。")
+        state = _read_studio_state(db, _variants_key(article.id))
+        items = _state_items(state)
+        if _find_variant(items, variant["id"]):
+            db.rollback()
+            return
+        items.append(variant)
+        items.sort(key=lambda item: item["id"])
+        _save_variants(db, article.id, state["selected_variant_id"], items, _writing_controls(state))
+        writing_memory.remember_variant(db, article, variant)
+        db.commit()
+        emit({"variant": variant})
+
+    if single_draft:
+        draft = await generate(**args)
+        label, angle_summary = DRAFT_VARIANT_ANGLES[0]
+        drafts = [{**draft, "id": "var_1", "label": label, "angle_summary": angle_summary}]
+    else:
+        if emit and "on_variant" in parameters:
+            args["on_variant"] = publish
+        drafts = await generate(**args, variant_count=variant_count)
+    if first is not None:
+        return first
+    if not drafts:
+        raise HTTPException(status_code=502, detail="模型未返回可用的稿件方案")
+    result = save_first([prepare(draft) for draft in drafts])
+    if emit:
+        emit({"article": result})
+    return result
 
 
 def get_prompt_presets() -> dict[str, Any]:
@@ -673,6 +716,7 @@ def get_studio_context(
 async def generate_article_draft(
     db: Session,
     payload: StudioGenerateRequest,
+    emit: DraftEmitter | None = None,
 ) -> dict[str, Any]:
     topic = db.get(TopicBriefing, payload.topic_id)
     if topic is None:
@@ -707,7 +751,38 @@ async def generate_article_draft(
         "why_worth_writing": topic.why_worth_writing,
     }
     writing_controls = {"length_preset": payload.length_preset, "style_preset": payload.style_preset}
-    variants = await _generate_variants(
+
+    def save_first(variants: list[dict[str, Any]]) -> dict[str, Any]:
+        selected = variants[0]
+
+        now = utcnow()
+        article = Article(
+            topic_id=topic.id,
+            template_id=template.id,
+            personal_viewpoint=payload.personal_viewpoint,
+            status=ArticleStatus.DRAFT.value,
+            publish_url="",
+            self_rating=None,
+            review_note="",
+            generation_count=1,
+            created_at=now,
+            updated_at=now,
+        )
+        _copy_variant_to_article(article, selected)
+        db.add(article)
+
+        topic.status = TopicStatus.DRAFTED.value
+        topic.updated_at = now
+
+        db.flush()
+        writing_memory.remember_draft(db, article, template, variants)
+        _save_variants(db, article.id, selected["id"], variants, writing_controls)
+        db.commit()
+        db.refresh(article)
+        return _serialize_article(db, article)
+
+    return await _generate_variants(
+        db=db, save_first=save_first, emit=emit,
         topic=topic_dict,
         materials=materials,
         images=selected_images(db, materials, payload.report_image_ids),
@@ -720,39 +795,13 @@ async def generate_article_draft(
         fallback_title=topic.title,
         **writing_controls,
     )
-    selected = variants[0]
-
-    now = utcnow()
-    article = Article(
-        topic_id=topic.id,
-        template_id=template.id,
-        personal_viewpoint=payload.personal_viewpoint,
-        status=ArticleStatus.DRAFT.value,
-        publish_url="",
-        self_rating=None,
-        review_note="",
-        generation_count=1,
-        created_at=now,
-        updated_at=now,
-    )
-    _copy_variant_to_article(article, selected)
-    db.add(article)
-
-    topic.status = TopicStatus.DRAFTED.value
-    topic.updated_at = now
-
-    db.flush()
-    writing_memory.remember_draft(db, article, template, variants)
-    _save_variants(db, article.id, selected["id"], variants, writing_controls)
-    db.commit()
-    db.refresh(article)
-    return _serialize_article(db, article)
 
 
 async def regenerate_article_draft(
     db: Session,
     article_id: int,
     payload: StudioRegenerateRequest,
+    emit: DraftEmitter | None = None,
 ) -> dict[str, Any]:
     article = _get_article(db, article_id)
     original_updated_at = article.updated_at
@@ -820,7 +869,25 @@ async def regenerate_article_draft(
     instruction = payload.instruction or ""
 
     writing_controls = {"length_preset": payload.length_preset, "style_preset": payload.style_preset}
-    variants = await _generate_variants(
+
+    def save_first(variants: list[dict[str, Any]]) -> dict[str, Any]:
+        selected = variants[0]
+        article = _lock_article(db, article_id, original_updated_at)
+        article.template_id = template.id
+        _copy_variant_to_article(article, selected)
+        article.personal_viewpoint = viewpoint
+        article.generation_count = (article.generation_count or 1) + 1
+        article.updated_at = utcnow()
+
+        writing_memory.remember_draft(db, article, template, variants)
+        _save_variants(db, article.id, selected["id"], variants, writing_controls)
+        _write_studio_state(db, _annotations_key(article.id), {"items": []})
+        db.commit()
+        db.refresh(article)
+        return _serialize_article(db, article)
+
+    return await _generate_variants(
+        db=db, save_first=save_first, emit=emit,
         topic=topic_dict,
         materials=materials,
         images=selected_images(db, materials, payload.report_image_ids),
@@ -834,20 +901,6 @@ async def regenerate_article_draft(
         fallback_title=article.title,
         **writing_controls,
     )
-    selected = variants[0]
-    article = _lock_article(db, article_id, original_updated_at)
-    article.template_id = template.id
-    _copy_variant_to_article(article, selected)
-    article.personal_viewpoint = viewpoint
-    article.generation_count = (article.generation_count or 1) + 1
-    article.updated_at = utcnow()
-
-    writing_memory.remember_draft(db, article, template, variants)
-    _save_variants(db, article.id, selected["id"], variants, writing_controls)
-    _write_studio_state(db, _annotations_key(article.id), {"items": []})
-    db.commit()
-    db.refresh(article)
-    return _serialize_article(db, article)
 
 
 def save_article_edits(

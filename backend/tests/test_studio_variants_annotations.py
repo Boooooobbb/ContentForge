@@ -13,8 +13,12 @@ from fake_llm import MockLLMClient
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app.core.database import get_db
 from app.core.llm import OpenAICompatibleLLMClient
-from app.modules.studio import service
+from app.core.models import DraftSnapshot
+from app.main import app
+from app.modules.studio import router, service
+from app.modules.studio.schemas import StudioGenerateRequest
 
 STUDIO = "/api/v1/studio"
 TOPIC = {"title": "编辑工作台", "one_line_summary": "团队测试了新的编辑流程。"}
@@ -136,6 +140,91 @@ def test_openai_runs_variants_concurrently_and_retries_only_failed_slot(
     assert drafts[1]["outline"] == ["开头"]
     assert drafts[2]["content_markdown"] == "# var_3\n\n正文 [1][2]"
     assert [cite["material_id"] for cite in drafts[0]["citations"]] == [21, 34]
+
+
+def test_stream_exposes_first_saved_draft_before_the_others_and_preserves_edits(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = _ok(client.get(f"{STUDIO}/context"))
+    request = StudioGenerateRequest(
+        topic_id=ctx["topic"]["id"], template_id=ctx["recommended_template_id"],
+        material_ids=[ctx["available_materials"][0]["id"]],
+    )
+    adapter = OpenAICompatibleLLMClient("key", "https://example.test/v1", "test")
+    monkeypatch.setattr(service, "get_llm_client", lambda: adapter)
+
+    async def run() -> None:
+        gates = {slot: asyncio.Event() for slot in ("var_1", "var_3")}
+        calls = Counter()
+
+        async def fake_call(_system, user, **_kwargs):
+            slot = json.loads(user)["variant_id"]
+            calls[slot] += 1
+            if slot in gates:
+                await gates[slot].wait()
+            return {"title_options": [slot], "outline": ["开头"], "content_markdown": f"正文 {slot}"}
+
+        monkeypatch.setattr(adapter, "_call_json", fake_call)
+        sessions = app.dependency_overrides[get_db]()
+        db = next(sessions)
+        # TestClient buffers streams. Drive the real response iterator to verify timing.
+        response = await router.generate_draft(request, db, stream=True)
+        events = response.body_iterator
+        try:
+            assert not (await anext(events)).strip()
+            first = json.loads(await asyncio.wait_for(anext(events), 3))["article"]
+            assert first["selected_variant_id"] == "var_2"
+            assert len(first["draft_variants"]) == 1
+            path = f"{STUDIO}/articles/{first['id']}"
+            saved = _ok(client.put(path, json={
+                "expected_updated_at": first["updated_at"], "content_markdown": "手动编辑",
+            }))
+            gates["var_1"].set()
+            assert json.loads(await anext(events))["variant"]["id"] == "var_1"
+            switched = _ok(client.post(path + "/select-variant", json={
+                "expected_updated_at": saved["updated_at"], "variant_id": "var_1",
+            }))
+            gates["var_3"].set()
+            assert json.loads(await anext(events))["variant"]["id"] == "var_3"
+            assert json.loads(await anext(events)) == {"done": True}
+            current = _ok(client.get(f"{STUDIO}/context?article_id={first['id']}"))["article"]
+            assert current["updated_at"] == switched["updated_at"]
+            assert current["selected_variant_id"] == "var_1"
+            assert [v["id"] for v in current["draft_variants"]] == ["var_1", "var_2", "var_3"]
+            assert current["draft_variants"][1]["content_markdown"] == "手动编辑"
+            originals = db.get(DraftSnapshot, (first["id"], 1)).originals
+            assert len(originals) == 3 and originals["var_2"]["content_markdown"] == "正文 var_2"
+            assert calls == {"var_1": 1, "var_2": 1, "var_3": 1}
+        finally:
+            await events.aclose()
+            sessions.close()
+
+    asyncio.run(run())
+
+
+def test_stream_regeneration_keeps_successful_variants_on_partial_failure(
+    client: TestClient, article_path: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = OpenAICompatibleLLMClient("key", "https://example.test/v1", "test")
+
+    async def fake_call(_system, user, **_kwargs):
+        slot = json.loads(user)["variant_id"]
+        if slot == "var_2":
+            raise httpx.ReadTimeout("timeout")
+        return {"title_options": [slot], "outline": ["开头"], "content_markdown": f"新正文 {slot}"}
+
+    monkeypatch.setattr(adapter, "_call_json", fake_call)
+    monkeypatch.setattr(service, "get_llm_client", lambda: adapter)
+    response = client.post(f"{article_path}/regenerate?stream=true", json={})
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    first, second, end = [json.loads(line) for line in response.iter_lines() if line]
+    assert first["article"]["generation_count"] == 2
+    assert second["variant"]["id"] == "var_3" and end == {"done": True}
+    saved = _ok(client.post(article_path + "/select-variant", json={"variant_id": "var_3"}))
+    assert saved["content_markdown"] == "新正文 var_3"
+    assert len(saved["draft_variants"]) == 2
+    error = client.post(f"{article_path}/regenerate?stream=true", json={"template_id": 999999})
+    assert "error" in error.json()
 
 
 def test_openai_variant_failures_translate_or_fall_back(monkeypatch: pytest.MonkeyPatch) -> None:

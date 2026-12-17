@@ -48,18 +48,24 @@ def scope(template: Template) -> str:
     return f"{template.category}:{(template.target_ip or '').strip()}"
 
 
+def _original(variant: dict) -> dict:
+    return {k: variant[k] for k in ("title", "content_markdown", "outline", "label")}
+
+
 def remember_draft(db: Session, article: Article, template: Template, variants: list[dict]) -> None:
     db.add(
         DraftSnapshot(
-            article_id=article.id,
-            generation=article.generation_count,
-            scope=scope(template),
-            originals={
-                v["id"]: {k: v[k] for k in ("title", "content_markdown", "outline", "label")}
-                for v in variants
-            },
+            article_id=article.id, generation=article.generation_count, scope=scope(template),
+            originals={v["id"]: _original(v) for v in variants},
         )
     )
+
+
+def remember_variant(db: Session, article: Article, variant: dict) -> None:
+    # Preserve earlier originals and any AI edits made while other variants were pending.
+    draft = db.get(DraftSnapshot, (article.id, article.generation_count), populate_existing=True)
+    if draft and variant["id"] not in draft.originals:
+        draft.originals = {**draft.originals, variant["id"]: _original(variant)}
 
 
 def record_ai_edits(

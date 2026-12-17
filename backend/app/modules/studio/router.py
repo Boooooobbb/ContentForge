@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -63,22 +68,66 @@ async def recommend_images(
     return ok(await image_recommendations.recommend(db, material_id, payload, response))
 
 
-@router.post("/generate")
+def _draft_stream(
+    generate: Callable[[service.DraftEmitter], Awaitable[dict[str, Any]]],
+) -> StreamingResponse:
+    async def events() -> AsyncIterator[str]:
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+        async def run() -> None:
+            try:
+                await generate(queue.put_nowait)
+                queue.put_nowait({"done": True})
+            except HTTPException as exc:
+                queue.put_nowait({"error": exc.detail})
+            except Exception:
+                logging.getLogger(__name__).exception("Draft generation failed")
+                queue.put_nowait({"error": "生成中断，请在稿件列表查看已保存的方案。"})
+
+        task = asyncio.create_task(run())
+        try:
+            yield "\n"
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=12)
+                except TimeoutError:
+                    yield "\n"
+                    continue
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+                if "done" in event or "error" in event:
+                    break
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    return StreamingResponse(
+        events(), media_type="application/x-ndjson",
+        headers={"Cache-Control": "private, no-store, no-transform", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/generate", response_model=None)
 async def generate_draft(
     payload: StudioGenerateRequest,
     db: DbSession,
-) -> dict[str, Any]:
+    stream: bool = False,
+) -> dict[str, Any] | StreamingResponse:
     """Generate a traceable first draft using an active template and selected materials."""
+    if stream:
+        return _draft_stream(lambda emit: service.generate_article_draft(db, payload, emit))
     return ok(await service.generate_article_draft(db, payload))
 
 
-@router.post("/articles/{article_id}/regenerate")
+@router.post("/articles/{article_id}/regenerate", response_model=None)
 async def regenerate_draft(
     article_id: int,
     payload: StudioRegenerateRequest,
     db: DbSession,
-) -> dict[str, Any]:
+    stream: bool = False,
+) -> dict[str, Any] | StreamingResponse:
     """Micro-loop regeneration: switch template or refine viewpoint/instruction."""
+    if stream:
+        return _draft_stream(lambda emit: service.regenerate_article_draft(db, article_id, payload, emit))
     return ok(await service.regenerate_article_draft(db, article_id, payload))
 
 
