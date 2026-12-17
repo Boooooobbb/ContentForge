@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -14,10 +15,11 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.image_gen import decode_image, get_image_config_status
-from app.core.models import RuntimeKV
+from app.core.models import ArticleImage, RuntimeKV
 from app.core.responses import ok
-from app.modules.studio import cover_icons, image_recommendations, service
+from app.modules.studio import article_assets, cover_icons, image_recommendations, service
 from app.modules.studio.schemas import (
+    ArchiveImageRequest,
     ImageRecommendationRequest,
     StudioAnnotationApplyAllRequest,
     StudioAnnotationApplyRequest,
@@ -110,12 +112,14 @@ def _draft_stream(
 async def generate_draft(
     payload: StudioGenerateRequest,
     db: DbSession,
+    request: Request,
     stream: bool = False,
 ) -> dict[str, Any] | StreamingResponse:
     """Generate a traceable first draft using an active template and selected materials."""
+    base = article_assets.origin(request)
     if stream:
-        return _draft_stream(lambda emit: service.generate_article_draft(db, payload, emit))
-    return ok(await service.generate_article_draft(db, payload))
+        return _draft_stream(lambda emit: service.generate_article_draft(db, payload, emit, asset_origin=base))
+    return ok(await service.generate_article_draft(db, payload, asset_origin=base))
 
 
 @router.post("/articles/{article_id}/regenerate", response_model=None)
@@ -123,34 +127,67 @@ async def regenerate_draft(
     article_id: int,
     payload: StudioRegenerateRequest,
     db: DbSession,
+    request: Request,
     stream: bool = False,
 ) -> dict[str, Any] | StreamingResponse:
     """Micro-loop regeneration: switch template or refine viewpoint/instruction."""
+    base = article_assets.origin(request)
     if stream:
-        return _draft_stream(lambda emit: service.regenerate_article_draft(db, article_id, payload, emit))
-    return ok(await service.regenerate_article_draft(db, article_id, payload))
+        return _draft_stream(lambda emit: service.regenerate_article_draft(
+            db, article_id, payload, emit, asset_origin=base
+        ))
+    return ok(await service.regenerate_article_draft(db, article_id, payload, asset_origin=base))
 
 
 @router.put("/articles/{article_id}")
-def save_article(
+async def save_article(
     article_id: int,
     payload: StudioArticleSaveRequest,
     db: DbSession,
+    request: Request,
 ) -> dict[str, Any]:
     """Save editor revisions and article status transitions."""
-    return ok(service.save_article_edits(db, article_id, payload))
+    return ok(await service.save_article_edits(db, article_id, payload, article_assets.origin(request)))
 
 
 @router.post("/articles/{article_id}/select-variant")
-def select_variant(
-    article_id: int, payload: StudioSelectVariantRequest, db: DbSession
+async def select_variant(
+    article_id: int, payload: StudioSelectVariantRequest, db: DbSession, request: Request
 ) -> dict[str, Any]:
-    return ok(service.select_article_variant(db, article_id, payload))
+    return ok(await service.select_article_variant(db, article_id, payload, article_assets.origin(request)))
 
 
 @router.get("/articles/{article_id}/report-images")
-def list_report_images(article_id: int, db: DbSession) -> dict[str, Any]:
-    return ok(service.list_report_images(db, article_id))
+def list_report_images(article_id: int, db: DbSession, request: Request) -> dict[str, Any]:
+    return ok(service.list_report_images(db, article_id, article_assets.origin(request)))
+
+
+@router.post("/articles/{article_id}/assets")
+async def archive_image(
+    article_id: int, payload: ArchiveImageRequest, db: DbSession, request: Request,
+) -> dict[str, Any]:
+    url = await service.archive_image(db, article_id, payload, article_assets.origin(request))
+    return ok({"url": url})
+
+
+@router.post("/articles/{article_id}/archive-images")
+async def archive_existing_images(
+    article_id: int, expected_updated_at: datetime, db: DbSession, request: Request,
+) -> dict[str, Any]:
+    return ok(await service.archive_existing_images(
+        db, article_id, expected_updated_at, article_assets.origin(request)
+    ))
+
+
+@router.get("/articles/{article_id}/assets/{key}")
+def read_article_image(article_id: int, key: str, db: DbSession) -> Response:
+    image = db.get(ArticleImage, (article_id, key))
+    if not image:
+        raise HTTPException(404, "稿件图片不存在。")
+    return Response(image.data, media_type=image.mime, headers={
+        "Cache-Control": "public, max-age=86400, immutable",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/articles/{article_id}/annotations")

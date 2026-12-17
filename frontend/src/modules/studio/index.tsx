@@ -705,7 +705,10 @@ export function StudioPage() {
     if (!isCurrentMutation()) return null;
     setArticle(res.data);
     // An image edit only saves the body. Leave unsaved sidebar and title edits alone.
-    if (imageMarkdown !== undefined) return res.data;
+    if (imageMarkdown !== undefined) {
+      setDraftMarkdown(current => current === imageMarkdown ? res.data.content_markdown : current);
+      return res.data;
+    }
     setDraftTitle(res.data.title);
     setDraftOutline(res.data.outline);
     setDraftMarkdown(res.data.content_markdown);

@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { loadBrief, type Story } from '@/shared/StoryDialog';
 import { ZoomImage } from '@/shared/components/ZoomImage';
 import type { Article } from '@/shared/types';
-import { fetchReportOriginals, type ReportOriginal } from '../api';
+import { archiveReportImage, fetchReportOriginals, type ReportOriginal } from '../api';
 
 interface Props {
   article: Article;
@@ -17,19 +17,20 @@ interface Props {
 function OriginalCard({ image, status, onChoose }: {
   image: ReportOriginal;
   status: string;
-  onChoose: Props['onChoose'];
+  onChoose: (image: ReportOriginal) => void;
 }) {
   const [load, setLoad] = useState<'pending' | 'ready' | 'failed'>('pending');
   return (
     <div className="flex min-w-0 flex-col rounded-xl border border-stone-200 bg-white p-2">
-      <ZoomImage src={image.url} alt={image.alt || image.title}
+      <ZoomImage src={image.archived_url || image.url} thumbnail={image.archived_url ? undefined : image.thumbnail}
+        alt={image.alt || image.title}
         className="aspect-video w-full rounded-lg bg-stone-100 object-contain"
         onLoad={() => setLoad('ready')} onError={() => setLoad('failed')} />
       <div className="mt-2 truncate text-xs font-medium text-stone-800">{image.source}</div>
       <p className="mb-3 mt-1 line-clamp-2 text-xs text-stone-500" title={image.title}>{image.title}</p>
-      <button type="button" disabled={!!status || load !== 'ready'} onClick={() => onChoose(image.url)}
+      <button type="button" disabled={!!status || load === 'pending'} onClick={() => onChoose(image)}
         className="mt-auto w-full rounded-lg bg-[#016a71] py-2 text-xs font-medium text-white hover:bg-teal-800 disabled:bg-stone-100 disabled:text-stone-500">
-        {status || (load === 'failed' ? '原图加载失败' : load === 'pending' ? '加载中…' : '使用此图')}
+        {status || (load === 'failed' ? '尝试从服务器读取' : load === 'pending' ? '加载中…' : '使用此图')}
       </button>
     </div>
   );
@@ -43,6 +44,27 @@ export function ReportImagePicker({ article, checkedReports, current, markdown, 
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [source, setSource] = useState('');
+  const [saving, setSaving] = useState('');
+  const [saveError, setSaveError] = useState('');
+
+  async function choose(image: ReportOriginal) {
+    if (saving) return;
+    setSaving(image.url);
+    setSaveError('');
+    try {
+      const url = await archiveReportImage(article.id, image);
+      if (!dialog.current?.open) return;
+      if (markdown.includes('](' + url + ')')) {
+        setSaveError('这张图已在正文中。');
+        return;
+      }
+      onChoose(url);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : '图片保存失败，请重试。');
+    } finally {
+      setSaving('');
+    }
+  }
 
   useEffect(() => {
     const modal = dialog.current!;
@@ -75,7 +97,9 @@ export function ReportImagePicker({ article, checkedReports, current, markdown, 
         await Promise.all(extra.slice(i, i + 4).map(async report => {
           try {
             const brief = await loadBrief(report.key);
-            if (!cancelled) add(brief.images.map(img => ({ ...img, source: report.source, title: report.title })));
+            if (!cancelled) add(brief.images.map(img => ({
+              ...img, source: report.source, title: report.title, report_key: report.key,
+            })));
           } catch {
             if (!cancelled) setError(true);
           }
@@ -89,6 +113,12 @@ export function ReportImagePicker({ article, checkedReports, current, markdown, 
 
   const sources = [...new Set(items.map(img => img.source))];
   const visible = source ? items.filter(img => img.source === source) : items;
+  const status = (img: ReportOriginal) => {
+    if (saving) return saving === img.url ? '保存中…' : '请稍候';
+    const urls = [img.url, img.archived_url].filter((url): url is string => !!url);
+    if (current && urls.includes(current)) return '当前图片';
+    return urls.some(url => markdown.includes('](' + url + ')')) ? '正文已用' : '';
+  };
   return (
     <dialog ref={dialog} aria-label={title} onCancel={onClose}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
@@ -115,11 +145,11 @@ export function ReportImagePicker({ article, checkedReports, current, markdown, 
           {error && <p role="alert" className="mb-3 text-sm text-red-700">
             部分报道未能加载。<button type="button" disabled={loading} className="underline" onClick={() => setAttempt(n => n + 1)}>重试</button>
           </p>}
-          {!loading && !error && !items.some(img => !markdown.includes('](' + img.url + ')')) &&
+          {saveError && <p role="alert" className="mb-3 text-sm text-red-700">{saveError}</p>}
+          {!loading && !error && !saving && items.every(status) &&
             <p className="mb-3 text-sm text-stone-600">暂无其他可用原图，可在参考素材中勾选更多报道。</p>}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-            {visible.map(img => <OriginalCard key={img.url} image={img} onChoose={onChoose}
-              status={img.url === current ? '当前图片' : markdown.includes('](' + img.url + ')') ? '正文已用' : ''} />)}
+            {visible.map(img => <OriginalCard key={img.url} image={img} onChoose={choose} status={status(img)} />)}
           </div>
         </div>
       </div>

@@ -7,7 +7,7 @@ import json
 import logging
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -124,7 +124,7 @@ class LLMClient(ABC):
         length_preset: str = "standard",
         style_preset: str = "balanced",
         image_parts: list[dict[str, Any]] | None = None,
-        on_variant: Callable[[dict[str, Any]], None] | None = None,
+        on_variant: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> list[dict[str, Any]]:
         """Generate full drafts from up to three distinct editorial angles."""
 
@@ -865,7 +865,7 @@ class OpenAICompatibleLLMClient(LLMClient):
         length_preset: str = "standard",
         style_preset: str = "balanced",
         image_parts: list[dict[str, Any]] | None = None,
-        on_variant: Callable[[dict[str, Any]], None] | None = None,
+        on_variant: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> list[dict[str, Any]]:
         count = max(1, min(3, variant_count))
         forbidden = template.get("forbidden_words") or []
@@ -919,7 +919,7 @@ class OpenAICompatibleLLMClient(LLMClient):
                 seen_bodies.add(result["content_markdown"])
                 # Persistence failures must never trigger another paid model request.
                 if on_variant:
-                    on_variant(result)
+                    await on_variant(result)
                 return
 
         tasks = [asyncio.create_task(run_slot(i)) for i in range(count)]

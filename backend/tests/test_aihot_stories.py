@@ -64,6 +64,11 @@ def test_event_to_citations(client, monkeypatch):
 
 
 def test_picked_report_images_in_variants_and_export(client, monkeypatch):
+    # If neither host responds, preserve the URL so the draft can be repaired later.
+    async def unavailable(*args):
+        return None
+
+    monkeypatch.setattr("app.modules.studio.article_assets.fetch_image", unavailable)
     with contextmanager(app.dependency_overrides[get_db])() as db:
         event = Material(url="https://aihot.news/items/event", title="事件", source_name="AIHOT")
         db.add(event)
@@ -174,6 +179,10 @@ def test_manual_images_follow_cited_paragraphs_and_hide_sources():
 
 
 def test_vision_uses_only_picks_once_and_honors_each_variant(client, monkeypatch):
+    async def unavailable(*args):
+        return None
+
+    monkeypatch.setattr("app.modules.studio.article_assets.fetch_image", unavailable)
     monkeypatch.setattr(service, "get_llm_client", llm.get_llm_client)
     with contextmanager(app.dependency_overrides[get_db])() as db:
         report = Material(url="https://example.org/story", title="新闻", source_name="示例",

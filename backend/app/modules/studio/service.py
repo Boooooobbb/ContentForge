@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import html as html_lib
 import inspect
 import re
@@ -42,8 +43,9 @@ from app.core.models import (
 )
 from app.core.prompts import PROMPT_PRESETS_META
 from app.core.responses import ArticleStatus, TemplateStatus, TopicStatus
+from app.modules.sources import stories
 from app.modules.sources.service import serialize_material, serialize_material_row
-from app.modules.studio import cover_icons
+from app.modules.studio import article_assets, cover_icons
 from app.modules.studio.report_images import (
     ReportImage,
     insert_images,
@@ -52,6 +54,7 @@ from app.modules.studio.report_images import (
     vision_parts,
 )
 from app.modules.studio.schemas import (
+    ArchiveImageRequest,
     StudioAnnotationApplyAllRequest,
     StudioAnnotationApplyRequest,
     StudioAnnotationCreateRequest,
@@ -363,7 +366,7 @@ def _fetch_materials_ordered(db: Session, material_ids: list[int]) -> list[Mater
     return [by_id[mid] for mid in unique_ids if mid in by_id]
 
 
-def list_report_images(db: Session, article_id: int) -> list[dict[str, str]]:
+def list_report_images(db: Session, article_id: int, base: str) -> list[dict[str, str]]:
     """Return cached originals for the current draft, even after its event leaves the feed."""
     article = _get_article(db, article_id)
     ids = [
@@ -373,12 +376,89 @@ def list_report_images(db: Session, article_id: int) -> list[dict[str, str]]:
     materials = _fetch_materials_ordered(db, ids)
     sources = {m.id: m.source_name for m in materials}
     images: dict[str, dict[str, str]] = {}
+    saved = article_assets.stored_keys(db, article_id)
     for image in selected_images(db, materials, []):
-        images.setdefault(image.url, {
+        info = images.setdefault(image.url, {
             "url": image.url, "alt": image.alt,
             "title": image.title, "source": sources[image.material_id],
         })
+        if image.thumbnail:
+            info["thumbnail"] = image.thumbnail
+        if article_assets.key(image.url) in saved:
+            info["archived_url"] = article_assets.address(base, article_id, image.url)
     return list(images.values())
+
+
+def _image_sources(db: Session, article_id: int, base: str) -> dict[str, str]:
+    sources = {i["url"]: i.get("thumbnail", "") for i in list_report_images(db, article_id, base)}
+    for image in _load_article_images(db, article_id):
+        url = image.get("image_url", "")
+        if url.startswith("https://") and "/api/v1/studio/articles/" not in url:
+            sources[url] = ""
+    return sources
+
+
+async def archive_image(
+    db: Session, article_id: int, payload: ArchiveImageRequest, base: str,
+) -> str:
+    """Only allow a verified report original or an existing gallery image."""
+    sources = _image_sources(db, article_id, base)
+    url = payload.url
+    if url not in sources and payload.report_key:
+        report = await stories.brief(payload.report_key)
+        sources.update({i["url"]: i.get("thumbnail", "") for i in report["images"]})
+    if url not in sources:
+        raise HTTPException(409, "报道图片已变化，请重新选择。")
+    batch = article_assets.ImageBatch(base, sources, article_assets.stored_keys(db, article_id))
+    await batch.prepare([f"![]({url})"])
+    _lock_article(db, article_id)
+    saved = batch.persist(db, article_id).get(url)
+    if not saved:
+        raise HTTPException(502, "图片暂时无法保存，请重试或选择其他图片。")
+    db.commit()
+    return saved
+
+
+async def archive_existing_images(
+    db: Session, article_id: int, expected_updated_at: datetime, base: str,
+) -> dict[str, Any]:
+    """Repair existing drafts in place. Never replay old text over concurrent edits."""
+    article = _get_article(db, article_id)
+    if article.updated_at != expected_updated_at:
+        raise HTTPException(409, "稿件已更新，请刷新后重试")
+    variants = _state_items(_read_studio_state(db, _variants_key(article_id)))
+    sources = _image_sources(db, article_id, base)
+    batch = article_assets.ImageBatch(base, sources, article_assets.stored_keys(db, article_id))
+    await batch.prepare([article.content_markdown, *(v["content_markdown"] for v in variants)])
+    article = _lock_article(db, article_id, expected_updated_at)
+    state = _read_studio_state(db, _variants_key(article_id))
+    variants = _state_items(state)
+    failed = sum(item is None for item in batch.files.values())
+    links = batch.persist(db, article_id)
+    changed = 0
+    annotations = list_article_annotations(db, article_id)
+
+    def rewrite(body: str, variant_id: str | None) -> str:
+        nonlocal changed
+        updated = article_assets.replace(body, links)
+        if updated != body:
+            changed += 1
+            for note in annotations:
+                if note.get("variant_id") == variant_id:
+                    for field in ("start_offset", "end_offset"):
+                        note[field] = len(article_assets.replace(body[:note[field]], links))
+        return updated
+
+    article.content_markdown = rewrite(article.content_markdown, None)
+    for variant in variants:
+        variant["content_markdown"] = rewrite(variant["content_markdown"], variant["id"])
+    if changed:
+        article.updated_at = utcnow()
+        _write_studio_state(db, _variants_key(article_id), {**state, "items": variants})
+        if annotations:
+            _write_studio_state(db, _annotations_key(article_id), {"items": annotations})
+    db.commit()
+    return {"article_id": article_id, "changed_bodies": changed, "failed": failed}
 
 
 def _material_to_llm_dict(material: Material) -> dict[str, Any]:
@@ -434,7 +514,9 @@ DraftEmitter = Callable[[dict[str, Any]], None]
 async def _generate_variants(
     *,
     db: Session,
-    save_first: Callable[[list[dict[str, Any]]], dict[str, Any]],
+    save_first: Callable[[list[dict[str, Any]], article_assets.ImageBatch], dict[str, Any]],
+    asset_origin: str,
+    article_id: int | None = None,
     emit: DraftEmitter | None,
     topic: dict[str, Any],
     materials: list[Material],
@@ -525,13 +607,30 @@ async def _generate_variants(
         return variant
 
     first: dict[str, Any] | None = None
+    batch = article_assets.ImageBatch(
+        asset_origin, {img.url: img.thumbnail for img in images},
+        article_assets.stored_keys(db, article_id) if article_id and images else None,
+    )
+    # All hand-picked images will be used. Fetch alongside writing, once for all angles.
+    prefetch = asyncio.create_task(batch.prepare([f"![]({url})" for url in batch.sources])) if (
+        images and not automatic_images
+    ) else None
+    saving = asyncio.Lock()
 
-    def publish(draft: dict[str, Any]) -> None:
+    async def publish(draft: dict[str, Any]) -> None:
+        async with saving:
+            variant = prepare(draft)
+            if prefetch:
+                await prefetch
+            else:
+                await batch.prepare([variant["content_markdown"]])
+            persist_variant(variant)
+
+    def persist_variant(variant: dict[str, Any]) -> None:
         nonlocal first
         assert emit is not None
-        variant = prepare(draft)
         if first is None:
-            first = save_first([variant])
+            first = save_first([variant], batch)
             db.rollback()  # Release the read transaction opened by serialization.
             emit({"article": first})
             return
@@ -546,6 +645,7 @@ async def _generate_variants(
         if _find_variant(items, variant["id"]):
             db.rollback()
             return
+        _store_variant_images(db, article.id, [variant], batch)
         items.append(variant)
         items.sort(key=lambda item: item["id"])
         _save_variants(db, article.id, state["selected_variant_id"], items, _writing_controls(state))
@@ -553,22 +653,40 @@ async def _generate_variants(
         db.commit()
         emit({"variant": variant})
 
-    if single_draft:
-        draft = await generate(**args)
-        label, angle_summary = DRAFT_VARIANT_ANGLES[0]
-        drafts = [{**draft, "id": "var_1", "label": label, "angle_summary": angle_summary}]
-    else:
-        if emit and "on_variant" in parameters:
-            args["on_variant"] = publish
-        drafts = await generate(**args, variant_count=variant_count)
+    try:
+        if single_draft:
+            draft = await generate(**args)
+            label, angle_summary = DRAFT_VARIANT_ANGLES[0]
+            drafts = [{**draft, "id": "var_1", "label": label, "angle_summary": angle_summary}]
+        else:
+            if emit and "on_variant" in parameters:
+                args["on_variant"] = publish
+            drafts = await generate(**args, variant_count=variant_count)
+        if prefetch:
+            await prefetch
+    finally:
+        if prefetch and not prefetch.done():
+            prefetch.cancel()
+            await asyncio.gather(prefetch, return_exceptions=True)
     if first is not None:
         return first
     if not drafts:
         raise HTTPException(status_code=502, detail="模型未返回可用的稿件方案")
-    result = save_first([prepare(draft) for draft in drafts])
+    variants = [prepare(draft) for draft in drafts]
+    if not prefetch:
+        await batch.prepare([v["content_markdown"] for v in variants])
+    result = save_first(variants, batch)
     if emit:
         emit({"article": result})
     return result
+
+
+def _store_variant_images(
+    db: Session, article_id: int, variants: list[dict], batch: article_assets.ImageBatch
+) -> None:
+    links = batch.persist(db, article_id)
+    for variant in variants:
+        variant["content_markdown"] = article_assets.replace(variant["content_markdown"], links)
 
 
 def get_prompt_presets() -> dict[str, Any]:
@@ -717,6 +835,7 @@ async def generate_article_draft(
     db: Session,
     payload: StudioGenerateRequest,
     emit: DraftEmitter | None = None,
+    *, asset_origin: str,
 ) -> dict[str, Any]:
     topic = db.get(TopicBriefing, payload.topic_id)
     if topic is None:
@@ -752,7 +871,7 @@ async def generate_article_draft(
     }
     writing_controls = {"length_preset": payload.length_preset, "style_preset": payload.style_preset}
 
-    def save_first(variants: list[dict[str, Any]]) -> dict[str, Any]:
+    def save_first(variants: list[dict[str, Any]], batch: article_assets.ImageBatch) -> dict[str, Any]:
         selected = variants[0]
 
         now = utcnow()
@@ -775,6 +894,8 @@ async def generate_article_draft(
         topic.updated_at = now
 
         db.flush()
+        _store_variant_images(db, article.id, variants, batch)
+        article.content_markdown = selected["content_markdown"]
         writing_memory.remember_draft(db, article, template, variants)
         _save_variants(db, article.id, selected["id"], variants, writing_controls)
         db.commit()
@@ -782,7 +903,7 @@ async def generate_article_draft(
         return _serialize_article(db, article)
 
     return await _generate_variants(
-        db=db, save_first=save_first, emit=emit,
+        db=db, save_first=save_first, emit=emit, asset_origin=asset_origin,
         topic=topic_dict,
         materials=materials,
         images=selected_images(db, materials, payload.report_image_ids),
@@ -802,6 +923,7 @@ async def regenerate_article_draft(
     article_id: int,
     payload: StudioRegenerateRequest,
     emit: DraftEmitter | None = None,
+    *, asset_origin: str,
 ) -> dict[str, Any]:
     article = _get_article(db, article_id)
     original_updated_at = article.updated_at
@@ -870,9 +992,10 @@ async def regenerate_article_draft(
 
     writing_controls = {"length_preset": payload.length_preset, "style_preset": payload.style_preset}
 
-    def save_first(variants: list[dict[str, Any]]) -> dict[str, Any]:
+    def save_first(variants: list[dict[str, Any]], batch: article_assets.ImageBatch) -> dict[str, Any]:
         selected = variants[0]
         article = _lock_article(db, article_id, original_updated_at)
+        _store_variant_images(db, article_id, variants, batch)
         article.template_id = template.id
         _copy_variant_to_article(article, selected)
         article.personal_viewpoint = viewpoint
@@ -887,7 +1010,7 @@ async def regenerate_article_draft(
         return _serialize_article(db, article)
 
     return await _generate_variants(
-        db=db, save_first=save_first, emit=emit,
+        db=db, save_first=save_first, emit=emit, asset_origin=asset_origin, article_id=article_id,
         topic=topic_dict,
         materials=materials,
         images=selected_images(db, materials, payload.report_image_ids),
@@ -903,12 +1026,30 @@ async def regenerate_article_draft(
     )
 
 
-def save_article_edits(
+async def _lock_for_edit(
+    db: Session, article_id: int, expected: datetime | None, body: str | None, base: str
+) -> tuple[Article, str | None]:
+    if not body or not article_assets.has_external_images(body):
+        return _lock_article(db, article_id, expected), body
+    # Also cover Markdown edits, legacy tabs and retryable downloads. The picker
+    # already supplies a local URL, so the common case needs no additional reads.
+    batch = article_assets.ImageBatch(
+        base, _image_sources(db, article_id, base), article_assets.stored_keys(db, article_id)
+    )
+    await batch.prepare([body])
+    article = _lock_article(db, article_id, expected)
+    return article, article_assets.replace(body, batch.persist(db, article_id))
+
+
+async def save_article_edits(
     db: Session,
     article_id: int,
     payload: StudioArticleSaveRequest,
+    base: str,
 ) -> dict[str, Any]:
-    article = _lock_article(db, article_id, payload.expected_updated_at)
+    article, payload.content_markdown = await _lock_for_edit(
+        db, article_id, payload.expected_updated_at, payload.content_markdown, base
+    )
     updates = payload.model_dump(exclude_none=True, mode="json")
     for field, value in updates.items():
         setattr(article, field, value)
@@ -928,10 +1069,12 @@ def save_article_edits(
     return _serialize_article(db, article)
 
 
-def select_article_variant(
-    db: Session, article_id: int, payload: StudioSelectVariantRequest
+async def select_article_variant(
+    db: Session, article_id: int, payload: StudioSelectVariantRequest, base: str
 ) -> dict[str, Any]:
-    article = _lock_article(db, article_id, payload.expected_updated_at)
+    article, payload.current_content_markdown = await _lock_for_edit(
+        db, article_id, payload.expected_updated_at, payload.current_content_markdown, base
+    )
     state = _read_studio_state(db, _variants_key(article_id))
     variants = _state_items(state)
     target = _find_variant(variants, payload.variant_id)
@@ -1544,6 +1687,14 @@ async def generate_studio_image(
     if payload.article_id is not None:
         # Keep large image payloads out of the article, its variants and gallery JSON.
         url = result["image_url"]
+        if asset_base and url.startswith("https://"):
+            item = await article_assets.fetch_image(url)
+            if item:
+                batch = article_assets.ImageBatch(asset_base.split("/api/v1/")[0], {url: ""})
+                batch.files[url] = item
+                _lock_article(db, payload.article_id)
+                result["image_url"] = batch.persist(db, payload.article_id)[url]
+                result["markdown_snippet"] = result["markdown_snippet"].replace(url, result["image_url"])
         if asset_base and url.startswith("data:image/"):
             image_id = result["id"]
             db.add(RuntimeKV(

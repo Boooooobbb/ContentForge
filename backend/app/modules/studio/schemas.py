@@ -60,6 +60,11 @@ class StudioRegenerateRequest(WritingOptions):
         return v.strip() if v is not None else None
 
 
+class ArchiveImageRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=4096)
+    report_key: str | None = Field(None, pattern=r"^[a-zA-Z0-9_-]{1,100}$")
+
+
 class StudioArticleSaveRequest(BaseModel):
     """Save manual refinements and status transitions in the Studio editor."""
 

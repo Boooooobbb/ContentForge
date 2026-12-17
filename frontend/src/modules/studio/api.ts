@@ -1,4 +1,4 @@
-import { dedupeInFlight, getCached, setCached } from '@/shared/cache';
+import { dedupeInFlight, getCached, invalidateCache, setCached } from '@/shared/cache';
 import { API_BASE, extractErrorMessage, requestData } from '@/shared/api';
 import { readDraftEvents } from './draftStream';
 import type {
@@ -16,9 +16,22 @@ import type {
 
 export interface ReportOriginal {
   url: string;
+  archived_url?: string;
+  thumbnail?: string;
+  report_key?: string;
   alt: string;
   source: string;
   title: string;
+}
+
+export async function archiveReportImage(articleId: number, image: ReportOriginal) {
+  if (image.archived_url) return image.archived_url;
+  const { data } = await requestData<{url: string}>(`/studio/articles/${articleId}/assets`, {
+    method: 'POST',
+    body: JSON.stringify({ url: image.url, report_key: image.report_key }),
+  });
+  invalidateCache('studio:originals:' + articleId + ':');
+  return data.url;
 }
 
 export async function fetchReportOriginals(article: Article): Promise<ReportOriginal[]> {

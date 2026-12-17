@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 from fake_llm import MockLLMClient
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
 from app.core.database import get_db
@@ -168,7 +168,8 @@ def test_stream_exposes_first_saved_draft_before_the_others_and_preserves_edits(
         sessions = app.dependency_overrides[get_db]()
         db = next(sessions)
         # TestClient buffers streams. Drive the real response iterator to verify timing.
-        response = await router.generate_draft(request, db, stream=True)
+        http = Request({"type": "http", "scheme": "https", "path": "/", "headers": [(b"host", b"test")]})
+        response = await router.generate_draft(request, db, http, stream=True)
         events = response.body_iterator
         try:
             assert not (await anext(events)).strip()
