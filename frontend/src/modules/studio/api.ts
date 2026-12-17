@@ -139,11 +139,23 @@ export async function startStudioDraft(
   return { data: first.value.article, events };
 }
 
+type SavedArticle = Article & { released_images?: string[]; images?: StudioGeneratedImage[] };
+
 export async function saveStudioArticle(
   articleId: number,
-  payload: SaveArticlePayload
-): Promise<{ data: Article }> {
-  return requestData<Article>(
+  payload: SaveArticlePayload,
+  restore?: Blob,
+): Promise<{ data: SavedArticle }> {
+  if (restore) {
+    const form = new FormData();
+    form.append('image', restore, 'image');
+    form.append('expected_updated_at', payload.expected_updated_at);
+    form.append('content_markdown', payload.content_markdown);
+    return requestData<SavedArticle>(`/studio/articles/${articleId}/restore-image`, {
+      method: 'POST', body: form,
+    });
+  }
+  return requestData<SavedArticle>(
     `/studio/articles/${articleId}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -161,8 +173,8 @@ export async function selectStudioArticleVariant(
     current_outline?: string[];
     current_content_markdown?: string;
   }
-): Promise<{ data: Article }> {
-  return requestData<Article>(
+): Promise<{ data: SavedArticle }> {
+  return requestData<SavedArticle>(
     `/studio/articles/${articleId}/select-variant`, { method: 'POST', body: JSON.stringify(payload) },
   );
 }

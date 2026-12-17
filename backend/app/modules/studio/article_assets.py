@@ -1,6 +1,7 @@
 """Durable article images. Only copy URLs from verified reports and generated images."""
 
 import asyncio
+import base64
 import hashlib
 import os
 import re
@@ -14,7 +15,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.core.model_settings import public_https_client
-from app.core.models import ArticleImage
+from app.core.models import ArticleImage, RuntimeKV, utcnow
 from app.modules.studio.report_images import read_preview
 
 _MAX_BYTES = 12_000_000
@@ -114,8 +115,9 @@ class ImageBatch:
         await asyncio.gather(*(load(url) for url in pending[:24]))
 
     def persist(self, db: Session, article_id: int) -> dict[str, str]:
-        if self.files:
-            self.existing.update(stored_keys(db, article_id))
+        if self.files or self.existing:
+            # An editor can remove the last reference while another angle is still writing.
+            self.existing = stored_keys(db, article_id)
         for url, item in self.files.items():
             digest = key(url)
             if item and digest not in self.existing:
@@ -133,3 +135,83 @@ def replace(body: str, links: dict[str, str]) -> str:
 
 def has_external_images(body: str | None) -> bool:
     return any("/api/v1/studio/articles/" not in m[2] for m in _IMAGE.finditer(body or ""))
+
+
+_LOCAL = re.compile(
+    r"!\[[^\]\r\n]*\]\((?:https?://[^/\s]+)?/api/v1/studio/articles/(\d+)/"
+    r"(assets/[0-9a-f]{64}|images/[\w-]+)(?:[?#][^\s)]*)?\)"
+)
+
+
+def references(article_id: int, body: str) -> set[str]:
+    return {m[2] for m in _LOCAL.finditer(body) if m[1] == str(article_id)}
+
+
+def _file(db: Session, article_id: int, ref: str) -> ArticleImage | RuntimeKV | None:
+    kind, name = ref.split("/")
+    if kind == "assets":
+        return db.get(ArticleImage, (article_id, name))
+    return db.get(RuntimeKV, f"ai_image:{article_id}:{name}")
+
+
+def release(
+    db: Session, article_id: int, previous: str, current: str, variants: list[dict],
+) -> set[str]:
+    """Only remove files detached by this edit. Never sweep uninserted gallery items."""
+    before = references(article_id, previous)
+    after = references(article_id, current)
+    removed = before - after
+    if not removed:
+        return set()
+    for variant in variants:
+        removed -= references(article_id, variant["content_markdown"])
+    if not removed:
+        return set()
+
+    gallery = db.get(RuntimeKV, f"studio_images:{article_id}", populate_existing=True)
+    items = gallery.value.get("items", []) if gallery else []
+    discarded = [
+        item for item in items if isinstance(item, dict)
+        and references(article_id, f"![]({item.get('image_url', '')})") & removed
+    ]
+    if discarded and gallery:
+        gallery.value = {"items": [i for i in items if i not in discarded]}
+        gallery.updated_at = utcnow()
+
+    for ref in removed:
+        row = _file(db, article_id, ref)
+        if not row:
+            continue
+        if len(removed) == 1:
+            # Undo bytes live only in the browser. Keep enough metadata to verify
+            # a restore without allowing the endpoint to accept arbitrary uploads.
+            binary = isinstance(row, ArticleImage)
+            data = row.data if binary else base64.b64decode(row.value["data"])
+            db.merge(RuntimeKV(key=f"studio_image_undo:{article_id}", value={
+                "ref": ref, "digest": hashlib.sha256(data).hexdigest(),
+                "mime": row.mime if binary else None, "gallery": discarded,
+            }, updated_at=utcnow()))
+        db.delete(row)
+    return removed
+
+
+def restore(db: Session, article_id: int, body: str, data: bytes) -> None:
+    record = db.get(RuntimeKV, f"studio_image_undo:{article_id}", populate_existing=True)
+    meta = record.value if record else {}
+    if (not record or meta["ref"] not in references(article_id, body)
+            or meta["digest"] != hashlib.sha256(data).hexdigest()):
+        raise HTTPException(409, "图片已变化，无法撤销这次操作。")
+    ref = meta["ref"]
+    kind, name = ref.split("/")
+    if not _file(db, article_id, ref):
+        if kind == "assets":
+            db.add(ArticleImage(article_id=article_id, key=name, mime=meta["mime"], data=data))
+        else:
+            db.add(RuntimeKV(key=f"ai_image:{article_id}:{name}",
+                             value={"data": base64.b64encode(data).decode("ascii")}))
+    if meta["gallery"]:
+        gallery = db.get_one(RuntimeKV, f"studio_images:{article_id}", populate_existing=True)
+        gallery.value = {"items": [*meta["gallery"], *gallery.value["items"]]}
+        gallery.updated_at = utcnow()
+    db.delete(record)
+    db.flush()

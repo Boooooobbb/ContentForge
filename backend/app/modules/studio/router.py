@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -150,6 +150,22 @@ async def save_article(
     return ok(await service.save_article_edits(db, article_id, payload, article_assets.origin(request)))
 
 
+@router.post("/articles/{article_id}/restore-image")
+async def restore_image(
+    article_id: int, db: DbSession, request: Request, image: UploadFile,
+    expected_updated_at: Annotated[datetime, Form()], content_markdown: Annotated[str, Form()],
+) -> dict[str, Any]:
+    payload = StudioArticleSaveRequest(
+        expected_updated_at=expected_updated_at, content_markdown=content_markdown,
+    )
+    data = await image.read(4_000_001)
+    if len(data) > 4_000_000:
+        raise HTTPException(413, "图片过大，无法撤销。")
+    return ok(await service.save_article_edits(
+        db, article_id, payload, article_assets.origin(request), restore_data=data
+    ))
+
+
 @router.post("/articles/{article_id}/select-variant")
 async def select_variant(
     article_id: int, payload: StudioSelectVariantRequest, db: DbSession, request: Request
@@ -185,7 +201,7 @@ def read_article_image(article_id: int, key: str, db: DbSession) -> Response:
     if not image:
         raise HTTPException(404, "稿件图片不存在。")
     return Response(image.data, media_type=image.mime, headers={
-        "Cache-Control": "public, max-age=86400, immutable",
+        "Cache-Control": "private, no-cache",
         "X-Content-Type-Options": "nosniff",
     })
 
@@ -259,7 +275,7 @@ def read_generated_image(article_id: int, image_id: str, db: DbSession) -> Respo
         raise HTTPException(404, "图片不存在。")
     mime, content = decode_image(row.value["data"])
     return Response(content, media_type=mime, headers={
-        "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff",
     })
 
 

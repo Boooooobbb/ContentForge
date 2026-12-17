@@ -99,7 +99,7 @@ interface DraftEditorPaneProps {
   onAnnotationClick: (annotation: ArticleAnnotation) => void;
   onTitleChange: (next: string) => void;
   checkedReports: Story['reports'];
-  onImageChange: (next: string) => Promise<boolean>;
+  onImageChange: (next: string, undo?: boolean) => Promise<boolean>;
   isSaving: boolean;
   onMarkdownChange: (next: string) => void;
   onCursorChange?: (cursorPos: number) => void;
@@ -255,8 +255,14 @@ export function DraftEditorPane({
   function editImage(next: string, undo = false) {
     if (actionsDisabled || next === draftMarkdown) return;
     clearSelection();
-    setImageEdit({ before: undo ? undefined : draftMarkdown, after: next });
-    void onImageChange(next);
+    if (undo) {
+      void onImageChange(next, true).then(saved => {
+        if (saved) setImageEdit({ after: next });
+      });
+    } else {
+      setImageEdit({ before: draftMarkdown, after: next });
+      void onImageChange(next);
+    }
   }
 
   function chooseImage(url: string) {

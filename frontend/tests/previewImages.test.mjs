@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { insertImage, removeOrMoveImage } from '../src/modules/studio/components/previewImages.ts';
+import { insertImage, lastImageRemoved, removeOrMoveImage } from '../src/modules/studio/components/previewImages.ts';
+
+test('prepare undo only for the last occurrence of an owned original', () => {
+  const path = '/api/v1/studio/articles/38/assets/' + 'd'.repeat(64);
+  const body = '![表格](https://example.org' + path + ')';
+  const article = { id: 38, content_markdown: body, selected_variant_id: 'var_2',
+    draft_variants: [{ id: 'var_2', content_markdown: body }] };
+  assert.equal(lastImageRemoved(article, ''), path);
+  assert.equal(lastImageRemoved(article, '文字\n\n' + body), undefined);
+  assert.equal(lastImageRemoved({ ...article, id: 39 }, ''), undefined);
+  article.draft_variants.push({ id: 'var_1', content_markdown: body });
+  assert.equal(lastImageRemoved(article, ''), undefined);
+  const generated = '/api/v1/studio/articles/38/images/img_x';
+  assert.equal(lastImageRemoved({ ...article, content_markdown: '![](' + generated + ')' }, ''), generated);
+});
 
 const img = '![示意](https://example.org/1.jpg)';
 const at = text => ({ offset: text.indexOf(img), text: img });

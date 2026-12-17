@@ -1,3 +1,18 @@
+import type { Article } from '@/shared/types';
+
+// The server checks all saved variants again under a lock. This check only
+// avoids reading image bytes for moves, duplicates and shared pictures.
+export function lastImageRemoved(article: Article, next: string): string | undefined {
+  const refs = (body: string) => Array.from(
+    body.matchAll(/!\[[^\]\r\n]*\]\((?:https?:\/\/[^/\s]+)?(\/api\/v1\/studio\/articles\/(\d+)\/(?:assets\/[a-f0-9]{64}|images\/[\w-]+))(?:[?#][^\s)]*)?\)/g),
+  ).filter(m => m[2] === String(article.id)).map(m => m[1]);
+  const kept = new Set(refs(next));
+  for (const v of article.draft_variants ?? []) {
+    if (v.id !== article.selected_variant_id) refs(v.content_markdown).forEach(path => kept.add(path));
+  }
+  return refs(article.content_markdown).find(path => !kept.has(path));
+}
+
 export function draftCharCount(markdown: string) {
   return Array.from(markdown.replace(/^!\[[^\]\n]*\]\(\S+\)$/gm, '').replace(/\s+/g, '')).length;
 }

@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 from contextlib import contextmanager
 from io import BytesIO
@@ -9,9 +10,10 @@ from PIL import Image
 
 from app.core.database import get_db
 from app.core.llm import OpenAICompatibleLLMClient
-from app.core.models import ArticleImage, Material, ReportImages
+from app.core.models import ArticleImage, Material, ReportImages, RuntimeKV
 from app.main import app
 from app.modules.studio import article_assets, service
+from app.modules.studio.schemas import StudioGenerateRequest
 
 BASE = "/api/v1/studio"
 URL = "https://media.example.org/chart.png?a=1&b=2"
@@ -126,3 +128,98 @@ def test_proxy_fallback_and_invalid_files(monkeypatch):
     assert asyncio.run(article_assets.fetch_image("https://127.0.0.1/a", PROXY)) == ("image/png", png())
     assert asyncio.run(article_assets.fetch_image("https://127.0.0.1/a", URL)) is None
     assert article_assets._validate(b"<html>blocked</html>") is None
+
+
+@pytest.fixture
+def with_images(client, payload, monkeypatch):
+    async def fetch(*args):
+        return "image/png", png()
+
+    monkeypatch.setattr(article_assets, "fetch_image", fetch)
+    article = client.post(BASE + "/generate", json=payload).json()["data"]
+    path = f"{BASE}/articles/{article['id']}"
+    url = f"http://testserver{path}/assets/{article_assets.key(URL)}"
+    return article, path, url
+
+
+def test_only_last_reference_releases_original_and_undo_swaps_files(client, with_images):
+    article, path, url = with_images
+    replacement = client.post(path + "/assets", json={"url": SECOND}).json()["data"]["url"]
+    # One occurrence remains in this body. A staged picker asset is also safe.
+    assert client.put(path, json={"content_markdown": f"![]({url})\n\n![]({url})"}).is_success
+    assert client.put(path, json={"content_markdown": f"前言\n\n![]({url})"}).is_success
+    for slot in ("var_2", "var_3"):
+        assert client.put(path, json={"content_markdown": "保留文字"}).is_success
+        assert client.get(url).status_code == client.get(replacement).status_code == 200
+        active = client.post(path + "/select-variant", json={"variant_id": slot}).json()["data"]
+    change = {"content_markdown": f"![]({replacement})", "expected_updated_at": article["updated_at"]}
+    assert client.put(path, json=change).status_code == 409
+    assert client.get(url).content == png()
+    change["expected_updated_at"] = active["updated_at"]
+    saved = client.put(path, json=change).json()["data"]
+    assert client.get(url).status_code == 404
+    assert client.get(replacement).content == png()
+    assert "archived_url" not in client.get(path + "/report-images").json()["data"][0]
+    undo = {"expected_updated_at": saved["updated_at"], "content_markdown": active["content_markdown"]}
+    endpoint = path + "/restore-image"
+    assert client.post(endpoint, data=undo, files={"image": b"wrong"}).status_code == 409
+    assert client.get(url).status_code == 404
+    restored = client.post(endpoint, data=undo, files={"image": png()}).json()["data"]
+    assert restored["content_markdown"] == active["content_markdown"]
+    assert client.get(url).content == png()
+    assert client.get(replacement).status_code == 404
+    assert client.post(endpoint, data=undo, files={"image": png()}).status_code == 409
+    assert client.put(path, json={"content_markdown": ""}).is_success
+    assert client.get(url).status_code == 404
+    assert client.post(path + "/assets", json={"url": URL}).json()["data"]["url"] == url
+    assert client.get(url).content == png()
+
+
+def test_generated_image_removed_from_gallery_and_restored_without_regenerating(client, with_images):
+    article, path, _ = with_images
+    aid = article["id"]
+    url = f"http://testserver{path}/images/img_a"
+    body = f"![插图]({url})"
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        db.add(RuntimeKV(key=f"ai_image:{aid}:img_a", value={"data": base64.b64encode(png()).decode()}))
+        db.add(RuntimeKV(key=f"studio_images:{aid}", value={"items": [
+            {"id": "img_a", "image_url": url}, {"id": "img_b", "image_url": url[:-1] + "b"},
+        ]}))
+        db.commit()
+    assert client.put(path, json={"content_markdown": body}).is_success
+    assert client.get(url).content == png()
+    saved = client.put(path, json={"content_markdown": "正文"}).json()["data"]
+    assert [image["id"] for image in saved["images"]] == ["img_b"]
+    assert client.get(url).status_code == 404
+    restored = client.post(path + "/restore-image", files={"image": png()}, data={
+        "expected_updated_at": saved["updated_at"], "content_markdown": body,
+    }).json()["data"]
+    assert [image["id"] for image in restored["images"]] == ["img_a", "img_b"]
+    assert client.get(url).content == png()
+
+
+def test_late_streamed_variant_rearchives_removed_file(client, payload, monkeypatch):
+    calls = []
+
+    async def fetch(url, thumbnail):
+        calls.append(url)
+        return "image/png", png()
+
+    monkeypatch.setattr(article_assets, "fetch_image", fetch)
+    def edit(event):
+        if "article" in event:
+            article = event["article"]
+            path = f"{BASE}/articles/{article['id']}"
+            assert client.put(path, json={"content_markdown": "只保留文字"}).is_success
+            assert client.get(f"{path}/assets/{article_assets.key(URL)}").status_code == 404
+
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        result = asyncio.run(service.generate_article_draft(
+            db, StudioGenerateRequest(**payload), edit, asset_origin="http://testserver",
+        ))
+    assert calls == [URL, URL]
+    current = client.get(BASE + "/context", params={"article_id": result["id"]}).json()["data"]["article"]
+    assert current["content_markdown"] == "只保留文字"
+    url = f"{BASE}/articles/{result['id']}/assets/{article_assets.key(URL)}"
+    assert client.get(url).content == png()
+    assert all(url in v["content_markdown"] for v in current["draft_variants"][1:])

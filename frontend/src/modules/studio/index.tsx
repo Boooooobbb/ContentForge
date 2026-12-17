@@ -54,7 +54,7 @@ import {
   type GenerateImagePayload,
   type SaveArticlePayload,
 } from './api';
-import { draftCharCount, insertImage } from './components/previewImages';
+import { draftCharCount, insertImage, lastImageRemoved } from './components/previewImages';
 import { mergeDraftVariants } from './draftStream';
 import { DraftEditorPane, type FocusSelectionRequest } from './components/DraftEditorPane';
 import { SourceTracePane } from './components/SourceTracePane';
@@ -254,6 +254,7 @@ export function StudioPage() {
     pending: boolean;
   } | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const imageUndo = useRef<{ articleId: number; after: string; file: Blob | null } | null>(null);
   const [isSwitchingVariant, setIsSwitchingVariant] = useState(false);
   const [isCreatingAnnotation, setIsCreatingAnnotation] = useState(false);
   const [applyingAnnotationId, setApplyingAnnotationId] = useState<string | null>(null);
@@ -303,6 +304,7 @@ export function StudioPage() {
   ));
 
   const applyArticleToEditor = useCallback((nextArticle: Article | null) => {
+    imageUndo.current = null;
     setArticle(nextArticle);
     if (nextArticle) {
       setDraftTitle(nextArticle.title);
@@ -687,7 +689,7 @@ export function StudioPage() {
     }
   };
 
-  const persistEditor = useCallback(async (currentArticle: Article, imageMarkdown?: string) => {
+  const persistEditor = useCallback(async (currentArticle: Article, imageMarkdown?: string, undo = false) => {
     const payload: SaveArticlePayload = imageMarkdown !== undefined ? {
       expected_updated_at: currentArticle.updated_at,
       content_markdown: imageMarkdown,
@@ -699,14 +701,35 @@ export function StudioPage() {
       status: draftStatus,
       personal_viewpoint: personalViewpoint.trim(),
     };
-    const res = await saveStudioArticle(currentArticle.id, payload);
+    let restore: Blob | undefined;
+    const previous = imageUndo.current;
+    if (undo && previous?.articleId === currentArticle.id && previous.after === currentArticle.content_markdown) {
+      if (!previous.file) throw new Error('本次操作没有可用的图片副本，请从参考素材重新插入。');
+      restore = previous.file;
+    }
+    const path = !undo && imageMarkdown !== undefined && lastImageRemoved(currentArticle, imageMarkdown);
+    const file = path ? await fetch(path, { cache: 'force-cache', signal: AbortSignal.timeout(5000) })
+      .then(response => response.ok && response.headers.get('content-type')?.startsWith('image/')
+        ? response.blob() : null).catch(() => null) : null;
+    if (!isCurrentMutation()) return null;
+    const res = await saveStudioArticle(currentArticle.id, payload, restore);
     invalidateCache('studio:ctx:');
+    if (res.data.released_images) invalidateCache('studio:originals:' + currentArticle.id + ':');
     invalidateCache('articles:');
     if (!isCurrentMutation()) return null;
+    if (res.data.images) setArticleImages(res.data.images);
+    if (imageMarkdown !== undefined) {
+      imageUndo.current = !undo && res.data.released_images?.length
+        ? { articleId: currentArticle.id, after: res.data.content_markdown, file }
+        : null;
+      if (imageUndo.current && !file) {
+        setFeedback({ variant: 'warning', message: '图片已删除。浏览器未能保留副本，无法撤销本次操作。' });
+      }
+    }
     setArticle(res.data);
     // An image edit only saves the body. Leave unsaved sidebar and title edits alone.
     if (imageMarkdown !== undefined) {
-      setDraftMarkdown(current => current === imageMarkdown ? res.data.content_markdown : current);
+      setDraftMarkdown(current => undo || current === imageMarkdown ? res.data.content_markdown : current);
       return res.data;
     }
     setDraftTitle(res.data.title);
@@ -717,16 +740,16 @@ export function StudioPage() {
     return res.data;
   }, [draftTitle, draftOutline, draftMarkdown, draftStatus, personalViewpoint, isCurrentMutation]);
 
-  const handleSave = useCallback(async (imageMarkdown?: string) => {
+  const handleSave = useCallback(async (imageMarkdown?: string, undo = false) => {
     if (!article || actionsDisabled || !startArticleMutation()) return false;
     setIsSaving(true);
     setFeedback(null);
-    if (imageMarkdown !== undefined) {
+    if (imageMarkdown !== undefined && !undo) {
       setDraftMarkdown(imageMarkdown);
       setEditorCursorPos(null);
     }
     try {
-      if (!await persistEditor(article, imageMarkdown)) return false;
+      if (!await persistEditor(article, imageMarkdown, undo)) return false;
       if (imageMarkdown === undefined) setFeedback({
         variant: 'success',
         message: '稿件修改与状态已保存。',
@@ -846,6 +869,8 @@ export function StudioPage() {
       });
       if (!isCurrentMutation()) return false;
       invalidateCache('studio:');
+      imageUndo.current = null;
+      if (res.data.images) setArticleImages(res.data.images);
       setArticle({ ...res.data, annotations: res.data.annotations ?? annotations });
       setDraftTitle(res.data.title);
       setDraftOutline(res.data.outline);

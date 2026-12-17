@@ -622,7 +622,11 @@ async def _generate_variants(
             variant = prepare(draft)
             if prefetch:
                 await prefetch
-            else:
+            if first and images:
+                # The user may already have removed an image from the first draft.
+                batch.existing = article_assets.stored_keys(db, first["id"])
+                db.rollback()
+            if not prefetch or first:
                 await batch.prepare([variant["content_markdown"]])
             persist_variant(variant)
 
@@ -1046,10 +1050,14 @@ async def save_article_edits(
     article_id: int,
     payload: StudioArticleSaveRequest,
     base: str,
+    restore_data: bytes | None = None,
 ) -> dict[str, Any]:
     article, payload.content_markdown = await _lock_for_edit(
         db, article_id, payload.expected_updated_at, payload.content_markdown, base
     )
+    previous = article.content_markdown
+    if restore_data is not None:
+        article_assets.restore(db, article_id, payload.content_markdown or "", restore_data)
     updates = payload.model_dump(exclude_none=True, mode="json")
     for field, value in updates.items():
         setattr(article, field, value)
@@ -1064,9 +1072,20 @@ async def save_article_edits(
         writing_controls = _writing_controls(state)
         _refresh_variant_quality(db, article, selected, writing_controls["length_preset"])
         _save_variants(db, article_id, selected["id"], variants, writing_controls)
+    return _commit_editor_changes(db, article, previous, variants, restored=restore_data is not None)
+
+
+def _commit_editor_changes(
+    db: Session, article: Article, previous: str, variants: list[dict], *, restored: bool = False,
+) -> dict[str, Any]:
+    article_id = article.id
+    removed = article_assets.release(db, article_id, previous, article.content_markdown, variants)
     db.commit()
-    db.refresh(article)
-    return _serialize_article(db, article)
+    result = _serialize_article(db, article)
+    if removed or restored:
+        result["released_images"] = sorted(removed)
+        result["images"] = _load_article_images(db, article_id)
+    return result
 
 
 async def select_article_variant(
@@ -1089,11 +1108,11 @@ async def select_article_variant(
             selected[field] = getattr(article, field) if edit is None else edit
         _refresh_variant_quality(db, article, selected, writing_controls["length_preset"])
 
+    previous = article.content_markdown
     _copy_variant_to_article(article, target)
     article.updated_at = utcnow()
     _save_variants(db, article_id, target["id"], variants, writing_controls)
-    db.commit()
-    return _serialize_article(db, article)
+    return _commit_editor_changes(db, article, previous, variants)
 
 
 def list_article_annotations(db: Session, article_id: int) -> list[dict[str, Any]]:
@@ -1703,6 +1722,7 @@ async def generate_studio_image(
             ))
             result["image_url"] = f"{asset_base}/{image_id}"
             result["markdown_snippet"] = result["markdown_snippet"].replace(url, result["image_url"])
+        _lock_article(db, payload.article_id)
         _save_article_image_record(db, payload.article_id, result)
 
     return result
