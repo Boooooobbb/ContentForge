@@ -26,6 +26,18 @@ export interface Story {
   reports: Report[];
 }
 
+// AIHOT orders reports newest first. Preserve explicit picks even from the same outlet.
+export function reportsBySource(reports: Story['reports'], keys: string[] = []) {
+  const chosen = new Set(keys);
+  const seen = new Set(reports.filter(r => chosen.has(r.key)).map(r => r.source));
+  return reports.filter(report => {
+    if (chosen.has(report.key)) return true;
+    if (seen.has(report.source)) return false;
+    seen.add(report.source);
+    return true;
+  });
+}
+
 interface Props {
   material?: Pick<Material, 'id' | 'url'>;
   topicId?: number;
@@ -49,16 +61,20 @@ interface ReportBrief {
 }
 
 const storyCacheKey = (id: number) => 'aihot:story:' + id;
-export const cachedStory = (id: number) => getCached<Story>(storyCacheKey(id), 60_000);
+// Show a recently visited timeline immediately while revalidating after one minute.
+const storyEntry = (id: number) => getCached<{ story: Story; freshUntil: number }>(storyCacheKey(id));
+export const cachedStory = (id: number) => storyEntry(id)?.story ?? null;
 
 export function loadStory(id: number, refresh = false): Promise<Story> {
   const key = storyCacheKey(id);
   if (refresh) invalidateCache(key);
-  const cached = cachedStory(id);
-  if (cached) return Promise.resolve(cached);
-  return dedupeInFlight(key, async () => setCached(key, await apiRequest<Story>(
-    '/sources/materials/' + id + '/story' + (refresh ? '?refresh=true' : ''),
-  )));
+  const cached = storyEntry(id);
+  if (cached && cached.freshUntil > Date.now()) return Promise.resolve(cached.story);
+  return dedupeInFlight(key, async () => {
+    const story = await apiRequest<Story>('/sources/materials/' + id + '/story' + (refresh ? '?refresh=true' : ''));
+    setCached(key, { story, freshUntil: Date.now() + 60_000 });
+    return story;
+  });
 }
 
 const briefCacheKey = (id: string) => 'aihot:report:' + id;
@@ -69,6 +85,14 @@ export function loadBrief(id: string): Promise<ReportBrief> {
   const key = briefCacheKey(id);
   return dedupeInFlight(key, async () => setCached(key,
     await apiRequest<ReportBrief>('/sources/reports/' + id)));
+}
+
+export function prepareReports(id: number) {
+  void loadStory(id).then(story => {
+    for (const report of reportsBySource(story.reports).slice(0, 3)) {
+      void loadBrief(report.key).catch(() => {});
+    }
+  }).catch(() => {});
 }
 
 export interface ImagePick {
@@ -172,7 +196,8 @@ function Preview({ id, open, picker }: { id: string; open: boolean; picker?: Pic
 function Timeline({ id, topicId, close }: Omit<Props, 'material'> & { id: number; close: () => void }) {
   const navigate = useNavigate();
   const [event, setEvent] = useState<Story | null>(() => cachedStory(id));
-  const [keys, setKeys] = useState<string[]>([]);
+  const [selection, setKeys] = useState<string[]>();
+  const keys = selection ?? reportsBySource(event?.reports ?? []).map(r => r.key);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [attempt, setAttempt] = useState(0);

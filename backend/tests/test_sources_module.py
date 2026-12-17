@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Coroutine, Generator
+from asyncio import run as _run_coro
+from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -40,15 +41,6 @@ from app.modules.sources.web_extractor import (
     validate_outbound_url,
 )
 from app.modules.sources.web_extractor import test_rss_feed as probe_rss_feed
-
-
-def _run_coro(coro: Coroutine[Any, Any, Any]) -> Any:
-    """Drive an async coroutine that performs no real network I/O synchronously."""
-    try:
-        coro.send(None)
-    except StopIteration as stop:
-        return stop.value
-    raise AssertionError("Coroutine unexpectedly suspended for real async I/O")
 
 
 class _FakeStreamResponse:

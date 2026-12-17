@@ -5,7 +5,7 @@ import { backfillArticlePublish, type PublishBackfillPayload } from '@/modules/a
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { dedupeInFlight, getCached, invalidateCache, setCached } from '@/shared/cache';
 import { apiRequest } from '@/shared/api';
-import { loadStory } from '@/shared/StoryDialog';
+import { prepareReports } from '@/shared/StoryDialog';
 import {
   ArrowLeft,
   Loader2,
@@ -54,7 +54,7 @@ import {
   type GenerateImagePayload,
   type SaveArticlePayload,
 } from './api';
-import { insertImage } from './components/previewImages';
+import { draftCharCount, insertImage } from './components/previewImages';
 import { DraftEditorPane, type FocusSelectionRequest } from './components/DraftEditorPane';
 import { SourceTracePane } from './components/SourceTracePane';
 import { FocusAnnotationsDrawer, type StudioAnnotationsPanelProps } from './components/StudioAnnotationsPanel';
@@ -82,9 +82,9 @@ const LENGTH_PRESET_OPTIONS: Array<{
   value: WritingLengthPreset;
   label: string;
 }> = [
-  { value: 'concise', label: '精炼 (1k字)' },
-  { value: 'standard', label: '标准 (1.6k)' },
-  { value: 'deep', label: '深拆 (2.5k)' },
+  { value: 'standard', label: '标准 · 4000 字' },
+  { value: 'concise', label: '精炼 · 1000 字' },
+  { value: 'deep', label: '深拆 · 2500 字' },
 ];
 
 const STYLE_PRESET_OPTIONS: Array<{
@@ -355,19 +355,21 @@ export function StudioPage() {
       }
       setFeedback(null);
       try {
-        const [ctxRes, topicsRes] = await Promise.all([
-          dedupeInFlight(cacheKey, () => fetchStudioContext(opts)).then(result => {
-            const id = getStudioEventId(result.data.topic);
-            if (id && !signal.aborted) void loadStory(id).catch(() => {});
-            return result;
-          }),
-          dedupeInFlight('studio:topic-options', fetchTopicsForStudio),
-        ]);
+        // The topic switcher is independent of the editor and AIHOT timeline.
+        const options = dedupeInFlight('studio:topic-options', fetchTopicsForStudio)
+          .then(result => result.data, () => cached?.topics ?? []);
+        const { data: ctx } = await dedupeInFlight(cacheKey, () => fetchStudioContext(opts));
         if (signal.aborted) return;
-
-        const ctx = ctxRes.data;
-        applyStudioState(ctx, topicsRes.data);
-        setCached<StudioPageCache>(cacheKey, { ctx, topics: topicsRes.data });
+        const id = getStudioEventId(ctx.topic);
+        if (id) prepareReports(id);
+        const initial = cached?.topics ?? (ctx.topic ? [ctx.topic] : []);
+        applyStudioState(ctx, initial);
+        setCached<StudioPageCache>(cacheKey, { ctx, topics: initial });
+        void options.then(topics => {
+          if (signal.aborted || !topics.length) return;
+          setAllTopics(topics);
+          setCached<StudioPageCache>(cacheKey, { ctx, topics });
+        });
       } catch (err) {
         if (signal.aborted) return;
         const msg =
@@ -423,7 +425,7 @@ export function StudioPage() {
   );
 
 
-  const charCount = draftMarkdown.replace(/^!\[[^\]\n]*\]\(\S+\)$/gm, '').replace(/\s+/g, '').length;
+  const charCount = draftCharCount(draftMarkdown);
 
   const setFocusMode = (nextFocus: boolean) => {
     const nextParams = new URLSearchParams(searchParams);
@@ -502,11 +504,8 @@ export function StudioPage() {
     [timeline.story, timeline.keys],
   );
   const citedIds = article?.citations.flatMap(c => c.material_id == null ? [] : [c.material_id]) ?? [];
-  const selectedCount = !eventId ? selectedMaterialIds.length : timeline.hasExplicitReports
-    ? timeline.keys.length
-    : citedIds.length + checkedReports.filter(r => !article?.citations.some(
-      c => c.title === r.title && c.source_name === r.source,
-    )).length;
+  const selectedCount = !eventId ? selectedMaterialIds.length
+    : !timeline.story && timeline.error ? citedIds.length : timeline.keys.length;
   const availableCount = eventId ? timeline.story?.reports.length ?? 0 : availableMaterials.length;
   const reportImageIds = timeline.images.map(image => image.id);
   const imageFeedback = (result: Article) => {
@@ -520,10 +519,10 @@ export function StudioPage() {
   };
   const resolveMaterialIds = async () => {
     if (!eventId) return selectedMaterialIds;
-    if (!timeline.keys.length) return citedIds;
+    if (!timeline.story && timeline.error) return citedIds;
     const ids = await timeline.resolve();
     if (!isCurrentMutation()) throw new Error('当前选题已更换');
-    return timeline.hasExplicitReports ? ids : [...new Set([...citedIds, ...ids])];
+    return ids;
   };
 
   const showSources = () => {

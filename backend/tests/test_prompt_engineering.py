@@ -55,6 +55,23 @@ TEMPLATE = {
 CONTROLS = {"length_preset": "deep", "style_preset": "sharp"}
 
 
+def test_default_wechat_length_for_every_generation_path() -> None:
+    standard = prompts.LENGTH_PRESETS["standard"]
+    assert standard["word_range"] == (3800, 4200)
+    single = prompts.build_draft_prompt(TOPIC, MATERIALS, TEMPLATE)
+    assert "4000 字" in single.user_prompt and single.max_tokens >= 10000
+    for index in range(3):
+        variant = prompts.build_variant_prompt(index, TOPIC, MATERIALS, TEMPLATE)
+        payload = json.loads(variant.user_prompt)
+        assert payload["writing_controls"]["length_preset"] == "standard"
+        assert "4000 字" in payload["editorial_brief"]
+        assert variant.max_tokens == single.max_tokens
+    for preset in ("concise", "deep"):
+        other = prompts.build_draft_prompt(TOPIC, MATERIALS, TEMPLATE, length_preset=preset)
+        assert other.max_tokens == 6000
+        assert "4000 字" not in other.user_prompt
+
+
 @pytest.mark.parametrize(
     ("count", "budget"), [(0, 3200), (2, 3200), (3, 2200), (4, 2200), (5, 1500)]
 )
@@ -638,7 +655,7 @@ def test_studio_persists_controls_and_refreshes_quality_on_edit_annotation_and_s
     deep = evaluate_draft_quality(**fields, length_preset="deep")
     standard = evaluate_draft_quality(**fields, length_preset="standard")
     assert _score(report, "mobile_readability") == _score(deep, "mobile_readability")
-    assert _score(report, "mobile_readability") < _score(standard, "mobile_readability")
+    assert _score(report, "mobile_readability") > _score(standard, "mobile_readability")
 
     annotation = _ok(
         client.post(

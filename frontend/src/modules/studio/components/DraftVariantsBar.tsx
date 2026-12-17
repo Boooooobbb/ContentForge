@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '@/shared/components/ui';
 import type { DraftVariant } from '@/shared/types';
+import { draftCharCount } from './previewImages';
 
 interface DraftVariantsBarProps {
   variants: DraftVariant[];
@@ -132,7 +133,7 @@ export function DraftVariantsBar({
               {variants.map((variant) => {
                 const active = variant.id === selectedVariantId;
                 const excerpt = openingExcerpt(variant.content_markdown);
-                const charCount = Array.from(variant.content_markdown.replace(/\s/g, '')).length;
+                const charCount = draftCharCount(variant.content_markdown);
                 return (
                   <section
                     key={variant.id}

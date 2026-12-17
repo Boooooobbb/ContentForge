@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import ipaddress
 import logging
@@ -9,6 +10,7 @@ import os
 import re
 import socket
 import xml.etree.ElementTree as ET
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
@@ -392,6 +394,7 @@ async def _safe_http_get(
     user_agent: str = BROWSER_USER_AGENT,
     etag: str | None = None,
     last_modified: str | None = None,
+    shared_client: httpx.AsyncClient | None = None,
 ) -> tuple[str, str, str, dict[str, Any]]:
     """Perform SSRF-guarded HTTP GET with proxy support, ETag/304, bounded redirects & streaming.
 
@@ -406,13 +409,16 @@ async def _safe_http_get(
         "Accept-Encoding": "gzip, deflate",
     }
 
-    async with httpx.AsyncClient(
+    connection = nullcontext(shared_client) if shared_client is not None else httpx.AsyncClient(
         timeout=timeout,
         follow_redirects=False,
         trust_env=True,
-    ) as client:
+    )
+    async with connection as client:
         for hop in range(MAX_REDIRECTS + 1):
-            ok_url, reason = validate_outbound_url(current_url, resolve_dns=True)
+            ok_url, reason = await asyncio.to_thread(
+                validate_outbound_url, current_url, resolve_dns=True
+            )
             if not ok_url:
                 raise ValueError(reason)
 

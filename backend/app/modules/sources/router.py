@@ -5,7 +5,7 @@ from __future__ import annotations
 import hmac
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -159,13 +159,19 @@ def list_materials(
 
 
 @router.get("/materials/{material_id}/story")
-async def get_story(material_id: int, db: DbSession, refresh: bool = False) -> dict[str, Any]:
-    return ok(await stories.story(db, material_id, refresh=refresh))
+async def get_story(
+    material_id: int, db: DbSession, response: Response, refresh: bool = False
+) -> dict[str, Any]:
+    data = await stories.story(db, material_id, refresh=refresh)
+    response.headers["Cache-Control"] = "no-store" if refresh else "public, max-age=0, s-maxage=60"
+    return ok(data)
 
 
 @router.get("/reports/{key}")
-async def get_report(key: str) -> dict[str, Any]:
-    return ok(await stories.brief(key))
+async def get_report(key: str, response: Response) -> dict[str, Any]:
+    data = await stories.brief(key)
+    response.headers["Cache-Control"] = "public, max-age=120, s-maxage=180"
+    return ok(data)
 
 
 @router.post("/materials/{material_id}/reports")

@@ -17,6 +17,7 @@ from app.core.model_settings import router as settings_router
 from app.core.responses import ok
 from app.modules.articles.router import router as articles_router
 from app.modules.sources.router import router as sources_router
+from app.modules.sources.stories import report_connections
 from app.modules.studio.router import router as studio_router
 from app.modules.templates.router import router as templates_router
 from app.modules.topics.router import router as topics_router
@@ -26,7 +27,8 @@ from app.modules.topics.router import router as topics_router
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Initialize database schema and built-in resources on startup."""
     ensure_initialized()
-    yield
+    async with report_connections():
+        yield
 
 
 app = FastAPI(

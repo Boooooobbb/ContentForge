@@ -1,3 +1,7 @@
+export function draftCharCount(markdown: string) {
+  return Array.from(markdown.replace(/^!\[[^\]\n]*\]\(\S+\)$/gm, '').replace(/\s+/g, '')).length;
+}
+
 export interface PreviewImage {
   url: string;
   offset: number;

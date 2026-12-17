@@ -3,22 +3,11 @@ import { ExternalLink, Images, ListFilter, LoaderCircle, RefreshCw, Sparkles, X 
 import { apiRequest } from '@/shared/api';
 import { invalidateCache } from '@/shared/cache';
 import { ZoomImage } from '@/shared/components/ZoomImage';
-import { cachedStory, loadStory, ReportList, SelectReports, type ImagePick, type Story } from '@/shared/StoryDialog';
+import { cachedStory, loadStory, ReportList, reportsBySource, SelectReports, type ImagePick, type Story } from '@/shared/StoryDialog';
 import type { Material, TopicBriefing } from '@/shared/types';
 
 export function getStudioEventId(topic: TopicBriefing | null) {
   return topic?.materials.find(m => m.url?.startsWith('https://aihot.news/items/'))?.id;
-}
-
-// AIHOT returns newest first. Keep every explicit pick, even older reports from one outlet.
-function reportsBySource(reports: Story['reports'], keys: string[]) {
-  const seen = new Set(reports.filter(r => keys.includes(r.key)).map(r => r.source));
-  return reports.filter(report => {
-    if (keys.includes(report.key)) return true;
-    if (seen.has(report.source)) return false;
-    seen.add(report.source);
-    return true;
-  });
 }
 
 interface Recommendations {
@@ -36,7 +25,11 @@ interface WritingContext {
 }
 
 export function useStudioReports(id: number | undefined, initialKeys?: string[]) {
-  const [explicitKeys, updateKeys] = useState<string[]>(initialKeys ?? []);
+  const [story, setStory] = useState<Story | null>(() => id ? cachedStory(id) : null);
+  // Undefined means default to every source. An empty list is a deliberate deselection.
+  const [selection, updateKeys] = useState<string[] | undefined>(initialKeys);
+  const explicitKeys = useMemo(() => selection ?? reportsBySource(story?.reports ?? []).map(r => r.key),
+    [selection, story]);
   const [images, setImages] = useState<(ImagePick & { automatic?: boolean })[]>([]);
   // Removing the last recommended image releases only reports added for that image.
   const keys = useMemo(() => [...new Set([...explicitKeys, ...images.map(item => item.reportKey)])],
@@ -45,7 +38,6 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
   const [recommendError, setRecommendError] = useState('');
   const [recommending, setRecommending] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  const [story, setStory] = useState<Story | null>(() => id ? cachedStory(id) : null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const path = '/sources/materials/' + id;
@@ -53,7 +45,7 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
 
   if (id !== eventId) {
     setEventId(id);
-    updateKeys(initialKeys ?? []);
+    updateKeys(initialKeys);
     setImages([]);
     setRecommendations(null);
     setRecommendError('');
@@ -146,7 +138,7 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
 
   return {
     story, keys, setKeys, images, toggleImage, clearImages: () => setImages([]), error, retry, resolve,
-    recommendations, recommend, recommending, recommendError, hasExplicitReports: !!explicitKeys.length,
+    recommendations, recommend, recommending, recommendError,
   };
 }
 

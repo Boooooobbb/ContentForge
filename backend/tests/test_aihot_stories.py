@@ -307,13 +307,18 @@ def test_select_all_reports_and_reuse_recent_briefs(client, monkeypatch):
 
     monkeypatch.setattr(stories, "_read", read)
     for suffix in ("", "", "?refresh=true"):
-        assert client.get(base + "/story" + suffix).status_code == 200
+        response = client.get(base + "/story" + suffix)
+        assert response.status_code == 200
+        cache = response.headers["cache-control"]
+        assert cache == "no-store" if suffix else "s-maxage=60" in cache
     assert calls.count("/items/multi") == 2
-    assert client.get("/api/v1/sources/reports/report1").status_code == 200
+    first = client.get("/api/v1/sources/reports/report1")
+    assert first.status_code == 200 and "max-age=120" in first.headers["cache-control"]
     responses = [client.post(base + "/reports", json=keys).json()["data"] for _ in range(2)]
     assert [r["source_name"] for r in responses[0]] == [f"媒体{i}" for i in range(1, 51)]
     assert [r["id"] for r in responses[0]] == [r["id"] for r in responses[1]]
     assert calls.count("/items/report1") == calls.count("/items/report50") == 1
+    assert calls.count("/items/multi") == 2  # Drafting reuses the just refreshed timeline.
 
 
 def test_simultaneous_briefs_share_requests_and_errors_can_retry(monkeypatch):
@@ -333,3 +338,21 @@ def test_simultaneous_briefs_share_requests_and_errors_can_retry(monkeypatch):
     monkeypatch.setattr(stories, "_read", read)
     asyncio.run(run())
     assert len(calls) == 2
+
+
+def test_aihot_connections_shared_until_shutdown(monkeypatch):
+    clients = []
+
+    async def fetch(url, **options):
+        clients.append(options["shared_client"])
+        return url, "text/html", '<meta name="description" content="摘要">', {}
+
+    async def run():
+        async with stories.report_connections():
+            await asyncio.gather(stories.brief("one"), stories.brief("two"))
+            assert clients[0] is clients[1] and not clients[0].is_closed
+        assert clients[0].is_closed
+        assert asyncio.get_running_loop() not in stories._clients
+
+    monkeypatch.setattr(stories, "_safe_http_get", fetch)
+    asyncio.run(run())

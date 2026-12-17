@@ -34,12 +34,15 @@ LENGTH_PRESETS: dict[str, dict[str, Any]] = {
     "standard": {
         "id": "standard",
         "label": "标准深度",
-        "description": "1400–2100 字，兼顾事实证据、原因拆解与可复用做法",
-        "word_range": (1400, 2100),
-        "paragraph_target": "14–22 个自然段，每段 65–135 字，穿插 1–2 处清单拆解",
+        "description": "约 4000 字，兼顾事实证据、原因拆解与可复用做法",
+        "word_range": (3800, 4200),
+        "max_tokens": 10000,
+        "paragraph_target": "约 36–42 个自然段，每段通常 90–120 字，段落长短交错",
         "instruction": (
-            "全文字数控制在 1400–2100 字（不含空白）。兼顾一手事实、底层因果拆解（为什么是现在）"
-            "与可复用做法，每个核心论点至少配 1 个来自素材的具体数字、耗时或动作细节。"
+            "公众号正文以 4000 字为目标，不计标题、大纲、空白、引用编号和图片标记。"
+            "按模板分配篇幅，开头和收尾合计约 400 字，中间各节合计约 3600 字。"
+            "结合具体素材展开事实、原因、适用边界与可复用做法，交代不同信源的共识与分歧。"
+            "输出前核对正文篇幅，避免重复表述或编造事实凑字数。"
         ),
     },
     "deep": {
@@ -616,7 +619,7 @@ def build_draft_prompt(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         temperature=0.72,
-        max_tokens=6000,
+        max_tokens=_resolve_length_preset(length_preset).get("max_tokens", 6000),
     )
 
 
@@ -678,7 +681,7 @@ def build_variant_prompt(
         system_prompt=system_prompt,
         user_prompt=json.dumps(payload, ensure_ascii=False),
         temperature=float(blueprint["temperature"]),
-        max_tokens=6000,
+        max_tokens=LENGTH_PRESETS[resolved_length].get("max_tokens", 6000),
     )
 
 

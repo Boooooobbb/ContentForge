@@ -7,7 +7,8 @@ import hashlib
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any
@@ -30,6 +31,23 @@ _BASE = "https://aihot.news"
 REPORT_LIMIT = 50
 _cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 _inflight: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Task] = {}
+_clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient] = {}
+
+
+@asynccontextmanager
+async def report_connections() -> AsyncIterator[None]:
+    """Reuse TLS connections for public AIHOT pages within one application lifespan."""
+    loop = asyncio.get_running_loop()
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(5, read=12),
+        follow_redirects=False,
+        limits=httpx.Limits(max_connections=16, max_keepalive_connections=8, keepalive_expiry=30),
+    ) as client:
+        _clients[loop] = client
+        try:
+            yield
+        finally:
+            _clients.pop(loop, None)
 
 
 async def _cached(
@@ -73,6 +91,7 @@ async def _read(path: str) -> str:
             _BASE + path,
             accept="text/markdown,text/html,*/*",
             user_agent="aihot-skill/2.0.0 (+https://aihot.news/aihot-skill/)",
+            shared_client=_clients.get(asyncio.get_running_loop()),
         )
         return body
     except (httpx.HTTPError, ValueError, OSError) as exc:
@@ -229,16 +248,26 @@ def _published(value: str, now: datetime) -> datetime:
 
 
 async def select_reports(db: Session, material_id: int, keys: list[str]) -> list[dict[str, Any]]:
-    event = await story(db, material_id, refresh=True)
+    event = await story(db, material_id)
     available = {row["key"]: row for row in event["reports"]}
     if any(key not in available for key in keys):
-        raise HTTPException(409, "报道列表已更新，请刷新时间线后重新选择。")
+        # A newer timeline can arrive from another instance of the app.
+        event = await story(db, material_id, refresh=True)
+        available = {row["key"]: row for row in event["reports"]}
+        if any(key not in available for key in keys):
+            raise HTTPException(409, "报道列表已更新，请刷新时间线后重新选择。")
     selected = [available[key] for key in dict.fromkeys(keys)]
     semaphore = asyncio.Semaphore(6)
 
     async def load(key: str) -> dict[str, Any]:
         async with semaphore:
-            return await brief(key)
+            try:
+                return await brief(key)
+            except HTTPException as exc:
+                source = available[key]["source"]
+                raise HTTPException(
+                    exc.status_code, f"无法读取「{source}」的报道，请重试或取消勾选该报道。"
+                ) from exc
 
     details = await asyncio.gather(*(load(row["key"]) for row in selected))
     now = utcnow()

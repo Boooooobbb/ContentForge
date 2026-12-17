@@ -1,5 +1,5 @@
-import { loadStory, StoryButton } from '@/shared/StoryDialog';
-import { useState } from 'react';
+import { loadStory, prepareReports, StoryButton } from '@/shared/StoryDialog';
+import { useEffect, useState } from 'react';
 import { Star } from 'lucide-react';
 import { ActionMenu, Badge, Button, Card } from '@/shared/components/ui';
 import type { TopicBriefing, TopicStatus } from '@/shared/types';
@@ -42,8 +42,15 @@ export function TopicCard({
   const isIgnored = topic.status === 'ignored';
   const sourceListCount = Math.max(topic.source_count, topic.materials.length);
   const event = topic.materials.find(m => m.url?.startsWith('https://aihot.news/items/'));
-  const prepareReports = () => {
-    if (event) void loadStory(event.id).catch(() => {});
+  const eventId = event?.id;
+  useEffect(() => {
+    if (!eventId) return;
+    // Warm the four public timelines after rendering. Only fetch briefs on intent.
+    const timer = window.setTimeout(() => void loadStory(eventId).catch(() => {}), 300);
+    return () => window.clearTimeout(timer);
+  }, [eventId]);
+  const prepareStudio = () => {
+    if (eventId) prepareReports(eventId);
   };
 
   const handleStartEdit = () => {
@@ -302,9 +309,9 @@ export function TopicCard({
           <Button
             size="sm"
             variant="primary"
-            onPointerEnter={prepareReports}
-            onFocus={prepareReports}
-            onClick={() => { prepareReports(); onGoStudio(topic.id); }}
+            onPointerEnter={prepareStudio}
+            onFocus={prepareStudio}
+            onClick={() => { prepareStudio(); onGoStudio(topic.id); }}
           >
             去写稿
           </Button>
