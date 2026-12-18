@@ -425,6 +425,7 @@ async def archive_image(
     saved = batch.persist(db, article_id).get(url)
     if not saved:
         raise HTTPException(502, "图片暂时无法保存，请重试或选择其他图片。")
+    article_assets.hold_asset(db, article_id, url)
     db.commit()
     return saved
 
@@ -1744,6 +1745,7 @@ async def generate_studio_image(
                 batch.files[url] = item
                 _lock_article(db, payload.article_id)
                 result["image_url"] = batch.persist(db, payload.article_id)[url]
+                article_assets.hold_asset(db, payload.article_id, url)
                 result["markdown_snippet"] = result["markdown_snippet"].replace(url, result["image_url"])
         if asset_base and url.startswith("data:image/"):
             image_id = result["id"]

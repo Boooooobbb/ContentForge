@@ -343,6 +343,7 @@ export function StudioImagePanel({
           </div>
         ) : (
           <div className="space-y-3">
+            <p className="text-xs leading-5 text-[#72706b]">每天清理生成已满 24 小时、仍未使用的配图。</p>
             {images.map((img) => (
               <div
                 key={img.id}

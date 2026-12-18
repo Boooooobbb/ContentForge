@@ -163,7 +163,9 @@ def delete_article(db: Session, article_id: int, expected_updated_at: str) -> di
     topic = db.get(TopicBriefing, topic_id, with_for_update=True) if topic_id else None
     keys = [f"studio_{kind}:{article_id}" for kind in ("variants", "annotations", "images", "image_undo")]
     db.execute(delete(RuntimeKV).where(
-        RuntimeKV.key.in_(keys) | RuntimeKV.key.startswith(f"ai_image:{article_id}:", autoescape=True)
+        RuntimeKV.key.in_(keys)
+        | RuntimeKV.key.startswith(f"ai_image:{article_id}:", autoescape=True)
+        | RuntimeKV.key.startswith(f"image_hold:{article_id}:", autoescape=True)
     ))
     for model in (DraftSnapshot, FinalSnapshot):
         db.execute(delete(model).where(model.article_id == article_id))

@@ -2,6 +2,12 @@ import type { ApiResponse } from '@/shared/types';
 
 export const API_BASE = '/api/v1';
 
+export function checkSession(response: Response) {
+  if (response.status === 401 && !response.url.includes('/auth/')) {
+    window.dispatchEvent(new Event('contentforge:session-expired'));
+  }
+}
+
 function resolveUrl(path: string): string {
   if (path.startsWith('http://') || path.startsWith('https://')) {
     return path;
@@ -55,6 +61,7 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
     throw new Error(`无法连接后端服务（${detail}）`);
   }
 
+  checkSession(response);
   const contentType = response.headers.get('content-type') ?? '';
   const isJson = contentType.includes('application/json');
   let parsed: unknown = null;

@@ -17,6 +17,7 @@ from app.core.database import get_db
 from app.core.image_gen import decode_image, get_image_config_status
 from app.core.models import ArticleImage, RuntimeKV
 from app.core.responses import ok
+from app.core.team_auth import sign_export_images
 from app.modules.studio import article_assets, cover_icons, image_recommendations, service
 from app.modules.studio.schemas import (
     ArchiveImageRequest,
@@ -243,7 +244,9 @@ def export_wechat(
     db: DbSession,
 ) -> dict[str, Any]:
     """Export article Markdown as WeChat Official Account inline-styled HTML and plain text."""
-    return ok(service.export_article_wechat(db, article_id))
+    result = service.export_article_wechat(db, article_id)
+    result["html"] = sign_export_images(result["html"])
+    return ok(result)
 
 
 @router.get("/cover-icons")

@@ -1,4 +1,5 @@
 # Keep non-runtime documentation and local artifacts out of Vercel deployments
+.env*.local
 ContentForge-全流程与子流程图解.pdf
 docs/images/
 backend/data/

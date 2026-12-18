@@ -319,10 +319,10 @@ def test_select_all_reports_and_reuse_recent_briefs(client, monkeypatch):
         response = client.get(base + "/story" + suffix)
         assert response.status_code == 200
         cache = response.headers["cache-control"]
-        assert cache == "no-store" if suffix else "s-maxage=60" in cache
+        assert cache == "no-store" if suffix else cache == "private, no-cache"
     assert calls.count("/items/multi") == 2
     first = client.get("/api/v1/sources/reports/report1")
-    assert first.status_code == 200 and "max-age=120" in first.headers["cache-control"]
+    assert first.status_code == 200 and first.headers["cache-control"] == "private, no-cache"
     responses = [client.post(base + "/reports", json=keys).json()["data"] for _ in range(2)]
     assert [r["source_name"] for r in responses[0]] == [f"媒体{i}" for i in range(1, 51)]
     assert [r["id"] for r in responses[0]] == [r["id"] for r in responses[1]]

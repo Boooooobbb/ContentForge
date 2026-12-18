@@ -43,6 +43,9 @@ def _references(data: Any, ids: set[int], urls: set[str]) -> None:
 
 def clean_materials(db: Session, now: datetime) -> int:
     """Commit the date marker and deletion atomically, once per Beijing day."""
+    from app.core.team_auth import expire_sessions
+    from app.modules.studio.article_assets import clean_unused
+
     day = today_str(now)
     with db.begin():
         dialect = db.get_bind().dialect.name
@@ -51,7 +54,7 @@ def clean_materials(db: Session, now: datetime) -> int:
         elif dialect == "sqlite":
             db.execute(text("BEGIN IMMEDIATE"))
         marker = db.get(RuntimeKV, MARKER)
-        if marker and marker.value.get("day", "") >= day:
+        if marker and marker.value.get("day", "") >= day and "images_deleted" in marker.value:
             return 0
 
         if dialect == "postgresql":
@@ -59,9 +62,14 @@ def clean_materials(db: Session, now: datetime) -> int:
             db.execute(
                 text(
                     "LOCK TABLE topic_material_links, articles, draft_snapshots, "
-                    "final_snapshots, runtime_kv IN SHARE ROW EXCLUSIVE MODE"
+                    "final_snapshots, article_images, runtime_kv IN SHARE ROW EXCLUSIVE MODE"
                 )
             )
+        images_deleted = clean_unused(db, now)
+        expire_sessions(db, now)
+        if marker and marker.value.get("day", "") >= day:
+            marker.value = {**marker.value, "images_deleted": images_deleted}
+            return 0
         ids: set[int] = set()
         urls: set[str] = set()
         for query in (
@@ -105,6 +113,7 @@ def clean_materials(db: Session, now: datetime) -> int:
         if marker is None:
             marker = RuntimeKV(key=MARKER)
             db.add(marker)
-        marker.value = {"day": day, "deleted": deleted, "recent": fingerprints[-4096:]}
+        marker.value = {"day": day, "deleted": deleted, "recent": fingerprints[-4096:],
+                        "images_deleted": images_deleted}
         marker.updated_at = now
         return deleted

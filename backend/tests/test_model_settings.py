@@ -41,6 +41,7 @@ def test_independent_browser_settings(client: TestClient):
     assert client.get("/api/v1/studio/image-config").json()["data"]["model"] == "painter"
     other = TestClient(app)
     try:
+        assert other.post("/api/v1/auth/login", json={"password": "shared password for tests"}).is_success
         assert other.get(URL).json() == before
         assert other.get("/api/v1/health").json()["data"]["llm_model"] is None
     finally:

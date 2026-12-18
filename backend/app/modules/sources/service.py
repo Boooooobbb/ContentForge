@@ -959,6 +959,7 @@ def get_health_summary(db: Session) -> dict[str, Any]:
         "pool_day": today_str(),
         "cleanup_day": cleanup.value.get("day") if cleanup else None,
         "expired_deleted": cleanup.value.get("deleted", 0) if cleanup else 0,
+        "images_deleted": cleanup.value.get("images_deleted", 0) if cleanup else 0,
         "healthy_count": healthy_count,
         "failing_count": failing_count,
         "untested_count": untested_count,

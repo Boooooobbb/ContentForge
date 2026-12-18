@@ -5,6 +5,8 @@ import base64
 import hashlib
 import os
 import re
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
 import httpx
@@ -15,7 +17,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.core.model_settings import public_https_client
-from app.core.models import ArticleImage, RuntimeKV, utcnow
+from app.core.models import Article, ArticleImage, FinalSnapshot, RuntimeKV, utcnow
 from app.modules.studio.report_images import read_preview
 
 _MAX_BYTES = 12_000_000
@@ -137,9 +139,9 @@ def has_external_images(body: str | None) -> bool:
     return any("/api/v1/studio/articles/" not in m[2] for m in _IMAGE.finditer(body or ""))
 
 
+_PATH = re.compile(r"/api/v1/studio/articles/(\d+)/(assets/[0-9a-f]{64}|images/[\w-]+)")
 _LOCAL = re.compile(
-    r"!\[[^\]\r\n]*\]\((?:https?://[^/\s]+)?/api/v1/studio/articles/(\d+)/"
-    r"(assets/[0-9a-f]{64}|images/[\w-]+)(?:[?#][^\s)]*)?\)"
+    r"!\[[^\]\r\n]*\]\((?:https?://[^/\s]+)?" + _PATH.pattern + r"(?:[?#][^\s)]*)?\)"
 )
 
 
@@ -207,6 +209,74 @@ def release(
     if generated:
         db.execute(delete(RuntimeKV).where(RuntimeKV.key.in_(generated)))
     return removed
+
+
+def hold_asset(db: Session, article_id: int, url: str) -> None:
+    """Standalone uploads and AI gallery files can precede a Markdown save."""
+    db.merge(RuntimeKV(key=f"image_hold:{article_id}:{key(url)}", value={}, updated_at=utcnow()))
+
+
+def clean_unused(db: Session, now: datetime) -> int:
+    """Called under the daily write lock. Never load image bytes during the scan."""
+    cutoff = now - timedelta(hours=24)
+    keep: dict[int, set[str]] = defaultdict(set)
+    candidates: dict[int, set[str]] = defaultdict(set)
+
+    def protect(body: str | None) -> None:
+        # Include pasted links, HTML and files owned by another article.
+        for match in _PATH.finditer(body or ""):
+            keep[int(match[1])].add(match[2])
+
+    for column in (Article.content_markdown, FinalSnapshot.body):
+        for body in db.scalars(select(column)):
+            protect(body)
+    for row in db.scalars(select(RuntimeKV).where(
+        RuntimeKV.key.startswith("studio_variants:", autoescape=True)
+        | RuntimeKV.key.startswith("studio_images:", autoescape=True)
+    )):
+        kind, owner = row.key.split(":", 1)
+        if not owner.isdecimal():
+            continue
+        # An unrecognized legacy state must never turn into a mass deletion.
+        if not isinstance(row.value, dict) or not isinstance(row.value.get("items"), list):
+            return 0
+        if any(not isinstance(item, dict) for item in row.value["items"]):
+            return 0
+        updated = row.updated_at
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=UTC)
+        if kind == "studio_variants":
+            for item in row.value["items"]:
+                protect(item.get("content_markdown", ""))
+            if updated > cutoff:
+                keep[int(owner)].update(row.value.get("pending_images") or [])
+        else:
+            for item in row.value["items"]:
+                try:
+                    created = datetime.fromisoformat(item.get("created_at", ""))
+                    if created.tzinfo is None:
+                        created = created.replace(tzinfo=UTC)
+                except (TypeError, ValueError):
+                    created = updated
+                if created > cutoff:
+                    protect(item.get("image_url", ""))
+
+    holds = RuntimeKV.key.startswith("image_hold:", autoescape=True)
+    db.execute(delete(RuntimeKV).where(holds, RuntimeKV.updated_at <= cutoff))
+    for name in db.scalars(select(RuntimeKV.key).where(holds)):
+        _, owner, digest = name.split(":")
+        keep[int(owner)].add(f"assets/{digest}")
+    for aid, digest in db.execute(select(ArticleImage.article_id, ArticleImage.key)):
+        candidates[aid].add(f"assets/{digest}")
+    for name in db.scalars(select(RuntimeKV.key).where(
+        RuntimeKV.key.startswith("ai_image:", autoescape=True), RuntimeKV.updated_at <= cutoff,
+    )):
+        match = re.fullmatch(r"ai_image:(\d+):([\w-]+)", name)
+        if match:
+            candidates[int(match[1])].add(f"images/{match[2]}")
+
+    return sum(len(release(db, aid, refs - keep[aid], "", [], allow_undo=False))
+               for aid, refs in candidates.items())
 
 
 def restore(db: Session, article_id: int, body: str, data: bytes) -> None:

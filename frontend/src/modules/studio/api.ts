@@ -1,5 +1,5 @@
 import { dedupeInFlight, getCached, invalidateCache, setCached } from '@/shared/cache';
-import { API_BASE, extractErrorMessage, requestData } from '@/shared/api';
+import { API_BASE, checkSession, extractErrorMessage, requestData } from '@/shared/api';
 import { readDraftEvents } from './draftStream';
 import type {
   Article,
@@ -129,6 +129,7 @@ export async function startStudioDraft(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...payload, variant_count: 3 }),
   });
+  checkSession(response);
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     throw new Error(extractErrorMessage(error, `请求失败（HTTP ${response.status}）`));

@@ -59,7 +59,7 @@ def create_source(
 
 @router.get("/health-summary")
 def get_health_summary(db: DbSession) -> dict[str, Any]:
-    """Daily cron wake-up and source health. get_db runs retention before this read."""
+    """Team source health and the last daily retention results."""
     return ok(service.get_health_summary(db))
 
 
@@ -163,14 +163,14 @@ async def get_story(
     material_id: int, db: DbSession, response: Response, refresh: bool = False
 ) -> dict[str, Any]:
     data = await stories.story(db, material_id, refresh=refresh)
-    response.headers["Cache-Control"] = "no-store" if refresh else "public, max-age=0, s-maxage=60"
+    response.headers["Cache-Control"] = "no-store" if refresh else "private, no-cache"
     return ok(data)
 
 
 @router.get("/reports/{key}")
 async def get_report(key: str, response: Response) -> dict[str, Any]:
     data = await stories.brief(key)
-    response.headers["Cache-Control"] = "public, max-age=120, s-maxage=180"
+    response.headers["Cache-Control"] = "private, no-cache"
     return ok(data)
 
 

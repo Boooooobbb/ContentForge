@@ -5,6 +5,7 @@ import {
   Feather,
   FileCheck2,
   LayoutTemplate,
+  LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -15,7 +16,7 @@ import {
 } from 'lucide-react';
 import { ModelSettings } from './ModelSettings';
 import { preloadRoute } from '@/routes';
-import { checkBackendHealth } from '@/shared/api';
+import { apiRequest, checkBackendHealth } from '@/shared/api';
 import { SectionLabel } from '@/shared/components/ui';
 
 interface NavItem {
@@ -237,6 +238,30 @@ export function AppShell({ children }: AppShellProps) {
     );
   };
 
+  const logoutButton = (
+    <button
+      type="button"
+      title="退出登录"
+      aria-label="退出登录"
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-[#72706b] transition-colors hover:bg-[#ece8df] hover:text-[#016a71]"
+      onClick={async () => {
+        try {
+          await apiRequest('/auth/logout', { method: 'POST' });
+          if ('BroadcastChannel' in window) {
+            const channel = new BroadcastChannel('contentforge:auth');
+            channel.postMessage('logout');
+            channel.close();
+          }
+          window.location.reload();
+        } catch {
+          window.alert('退出失败，请检查网络后重试。');
+        }
+      }}
+    >
+      <LogOut className="h-[18px] w-[18px]" strokeWidth={1.75} />
+    </button>
+  );
+
   const settingsButton = (
     <button
       type="button"
@@ -325,7 +350,7 @@ export function AppShell({ children }: AppShellProps) {
             {statusLabel}
           </span>
         </button>
-        {settingsButton}
+        <div className="flex">{logoutButton}{settingsButton}</div>
       </div>
     </div>
   );
@@ -367,6 +392,7 @@ export function AppShell({ children }: AppShellProps) {
         >
           <span className={`h-2 w-2 rounded-full ${statusDotClass}`} />
         </button>
+        {logoutButton}
         {settingsButton}
       </div>
     </div>

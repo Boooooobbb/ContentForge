@@ -178,13 +178,15 @@ Copy-Item .env.example .env
 ```bash
 cd backend
 uv sync
+uv run python -m app.core.team_auth
+# 首次运行时，将生成的 TEAM_PASSWORD_HASH 一行写入根目录 .env
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
 首次启动会初始化数据库、AIHOT 订阅源和内置写作模板。素材、选题和稿件由实际采集或编辑产生。
 
 - Swagger 交互文档：`http://localhost:8000/docs`
-- 健康检查：`http://localhost:8000/api/v1/health`
+- 存活检查 `http://localhost:8000/api/v1/live`，登录后可通过 `/api/v1/health` 查看模型状态。
 - 运行代码检查与测试：
 
 ```bash
@@ -203,7 +205,11 @@ npm install
 npm run dev
 ```
 
-浏览器访问 `http://localhost:3000`（自动跳转至默认首屏 `/topics` 今日选题）。
+浏览器访问 `http://localhost:3000`，用团队密码登录。每个浏览器独立保持登录 7 天，侧栏底部可退出。团队成员共享稿件和站点额度。更换密码时，重新生成摘要、更新环境变量并重新部署，旧会话随即失效。
+
+## 每日图片清理
+
+Vercel 每天在北京时间零点所在的小时请求一次 `/api/v1/live`。当天首次访问数据库也会触发同一项检查，数据库按日期去重。系统保留所有稿件正文、备选方案和已确认定稿引用的图片，未使用的 AI 配图满 24 小时后才会被清理。团队可通过 `GET /api/v1/sources/health-summary` 查看最近一次的 `cleanup_day` 与 `images_deleted`。复制到公众号时，工作台为稿件图片提供 1 小时有效的转存链接，过期后请重新复制。
 
 > **端口说明**：为避开 Windows Hyper-V/WSL 偶发保留 `5173` 端口导致的 `EACCES` 权限冲突，前端默认监听 `3000` 端口；如需改用 `5173` 或其他端口，启动前设置 `VITE_PORT=5173` 即可，后端默认 CORS 已同时放行 `3000` 与 `5173`。
 
@@ -221,7 +227,7 @@ npm run build
 
 ## AI 模型与生图接口配置
 
-服务端设置 `OPENAI_NEXT_API_KEY` 后，所有访客都可使用 `https://api.openai-next.com/v1` 的默认模型。写作使用 `gpt-6.3-astra`，生图使用 `gpt-image-2.6`。默认调用和连接测试均消耗站点额度。建议在服务商处设置消费上限。请勿把密钥写入前端变量或提交到仓库。
+服务端设置 `OPENAI_NEXT_API_KEY` 后，已登录的团队成员可使用 `https://api.openai-next.com/v1` 的默认模型。写作使用 `gpt-6.3-astra`，生图使用 `gpt-image-2.6`。默认调用和连接测试均消耗站点额度。建议在服务商处设置消费上限。请勿把密钥写入前端变量或提交到仓库。
 
 点击侧栏底部的齿轮，可分别填写写作和生图服务的 HTTPS 地址、模型名和个人 API Key。支持 OpenAI 兼容的 `/chat/completions` 和 `/images/generations`，地址可填带版本号的基础地址或完整接口。个人配置优先，仅对当前浏览器生效，保存在加密的 HttpOnly Cookie 中，有效期 180 天。更换地址需重新输入密钥。清除 Cookie 或点击「恢复默认」并保存后，对应功能回到站点默认配置。
 
@@ -242,6 +248,7 @@ npm run build
 
 | 变量名 | 必填 | 示例值 / 说明 |
 | --- | :---: | --- |
+| `TEAM_PASSWORD_HASH` | 是 | 在 backend 目录运行 `uv run python -m app.core.team_auth`，将等号右侧的摘要保存为生产环境 Secret。缺少有效摘要时工作台禁止登录。 |
 | `DATABASE_URL` | 是 | Neon / PostgreSQL 连接串（如 `postgresql://...sslmode=require`，后端会自动转为 `postgresql+psycopg://`；支持 `DATABASE_URL_POOLED` / `POSTGRES_URL`） |
 | `CRON_SECRET` | 可选 | 配置后可通过 `Authorization: Bearer <CRON_SECRET>` 鉴权调用 `POST /api/v1/sources/cron/fetch-due`，由外部 Cron 服务定时抓取到期 RSS 订阅源 |
 | `DEFAULT_IP_NAME` / `DEFAULT_IP_KEYWORDS` | 可选 | 自定义账号定位名称与相关度打分关键词（逗号分隔或 JSON 数组） |

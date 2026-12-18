@@ -14,7 +14,11 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.database import Base, get_db
+from app.core.models import RuntimeKV
+from app.core.team_auth import COOKIE, _session_key, password_hash
 from app.main import app
+
+TEST_VERIFIER = password_hash("shared password for tests")
 
 
 @pytest.fixture()
@@ -45,6 +49,8 @@ def client(tmp_path: Path) -> Generator[TestClient, None, None]:
     seed_session = TestingSessionLocal()
     try:
         seed_database(seed_session)
+        seed_session.add(RuntimeKV(key=_session_key("test-session"), value={}))
+        seed_session.commit()
     finally:
         seed_session.close()
 
@@ -57,6 +63,7 @@ def client(tmp_path: Path) -> Generator[TestClient, None, None]:
 
     app.dependency_overrides[get_db] = override_get_db
     test_client = TestClient(app)
+    test_client.cookies.set(COOKIE, "test-session", domain="testserver.local", path="/api/v1")
     try:
         yield test_client
     finally:
@@ -76,6 +83,7 @@ def isolated_services(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.modules.templates import service as templates
 
     monkeypatch.setattr(settings, "OPENAI_NEXT_API_KEY", SecretStr(""))
+    monkeypatch.setattr(settings, "TEAM_PASSWORD_HASH", SecretStr(TEST_VERIFIER))
     for module in (studio, templates):
         monkeypatch.setattr(module, "get_llm_client", MockLLMClient)
     monkeypatch.setattr(studio, "_BUILTIN_DRAFT_METHODS", (*studio._BUILTIN_DRAFT_METHODS, MockLLMClient.generate_draft))
