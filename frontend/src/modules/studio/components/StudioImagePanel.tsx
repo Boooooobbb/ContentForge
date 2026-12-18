@@ -241,15 +241,17 @@ export function StudioImagePanel({
                       onClick={() => { setSelected(item); setNotice(''); }}
                       className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left">
                       <img src={item.preview} alt="" referrerPolicy="no-referrer" className="size-10 rounded-xl" />
-                      <span className="min-w-0 text-xs">
+                      <span className="min-w-0 flex-1 text-xs">
                         <span className="block truncate font-medium" title={item.name}>{item.name}</span>
                         <span className="block break-words text-[11px] text-stone-500">{item.publisher}</span>
                       </span>
                       {selected?.id === item.id && <Check size={14} className="shrink-0 text-teal-700" />}
                     </button>
-                    <a href={item.source} target="_blank" rel="noreferrer" className="shrink-0 text-[11px] text-teal-700">
-                      {item.id === 'skydive' ? '官网' : '商店'} ↗
-                    </a>
+                    {item.id === 'skydive' && (
+                      <a href={item.source} target="_blank" rel="noreferrer" className="shrink-0 text-[11px] text-teal-700">
+                        官网 ↗
+                      </a>
+                    )}
                   </div>
                 ))}
               </div>
