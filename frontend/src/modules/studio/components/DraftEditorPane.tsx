@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Check, ImagePlus, Loader2, Undo2, X } from 'lucide-react';
-import { Badge, Button, EmptyState, PillChip } from '@/shared/components/ui';
-import {
-  TEMPLATE_CATEGORY_LABELS,
-  type Article,
-  type ArticleAnnotation,
-  type DraftVariant,
-  type Template,
-} from '@/shared/types';
+import { Button, EmptyState, PillChip } from '@/shared/components/ui';
+import type { Article, ArticleAnnotation, DraftVariant } from '@/shared/types';
 import { findNearestTextRange, toStudioOffset, type CreateAnnotationPayload } from '../api';
 import { DRAFT_VARIANT_SLOTS } from '../draftStream';
 import { DraftVariantsBar } from './DraftVariantsBar';
@@ -78,7 +72,6 @@ function rawOffset(markdown: string, textareaOffset: number): number {
 
 interface DraftEditorPaneProps {
   article: Article | null;
-  selectedTemplate: Template | null;
   draftTitle: string;
   draftMarkdown: string;
   activeRefIndex: number | null;
@@ -110,7 +103,6 @@ interface DraftEditorPaneProps {
 
 export function DraftEditorPane({
   article,
-  selectedTemplate,
   draftTitle,
   draftMarkdown,
   activeRefIndex,
@@ -327,7 +319,7 @@ export function DraftEditorPane({
         <div className="mx-auto flex w-full max-w-[680px] flex-1 flex-col justify-center">
           <EmptyState
             title="尚未起草初稿 · 选好左侧素材与模板即可开始"
-            description={isGenerating ? '正在同时起草，先完成的方案会自动打开。' : '一篇从事实写起，一篇先给出判断。生成后可对比两篇初稿，选择一篇继续编辑。'}
+            description={isGenerating ? undefined : '一篇从事实写起，一篇先给出判断。生成后可对比两篇初稿，选择一篇继续编辑。'}
             action={
               <Button
                 variant="primary"
@@ -339,23 +331,6 @@ export function DraftEditorPane({
               </Button>
             }
           />
-
-          {selectedTemplate && (
-            <div className="mt-5 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[13px] font-medium text-[#27251e]">
-                  已选结构：{selectedTemplate.name}
-                </span>
-                <Badge variant="default">
-                  {TEMPLATE_CATEGORY_LABELS[selectedTemplate.category]}
-                </Badge>
-              </div>
-              <p className="mt-2 text-[12px] leading-[1.55] text-[#72706b]">
-                开头钩子：{selectedTemplate.opening_hook.hook_type} ·{' '}
-                {selectedTemplate.opening_hook.writing_instruction}
-              </p>
-            </div>
-          )}
         </div>
       </div>
     );

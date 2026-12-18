@@ -149,6 +149,29 @@ def test_draft_angles_keep_author_voice_without_fixed_paragraph_quotas() -> None
         assert "说白了" not in bundle.user_prompt
 
 
+def test_draft_ending_overrides_legacy_engagement_prompts_without_editing_the_template() -> None:
+    poll = "用 1 句判断收束，并抛一个低门槛二选一问题引导评论区讨论。"
+    rationale = "用互动问题引导读者站队"
+    template = {
+        **TEMPLATE, "category": "quick_comment", "name": "热点快讯三段速评",
+        "ending_action": poll, "extraction_rationale": rationale,
+    }
+    viewpoint = "我在意的是猜想最后经过了怎样的验证。"
+    bundles = [prompts.build_draft_prompt(TOPIC, MATERIALS, template, personal_viewpoint=viewpoint)]
+    bundles.extend(
+        prompts.build_variant_prompt(i, TOPIC, MATERIALS, template, personal_viewpoint=viewpoint)
+        for i in range(prompts.MAX_DRAFT_VARIANTS)
+    )
+    for bundle in bundles:
+        assert "一个自然段写出作者感想" in bundle.user_prompt
+        assert "不向读者提问" in bundle.system_prompt and "陈述句" in bundle.system_prompt
+        assert "模板要求互动时" not in bundle.system_prompt
+        assert poll not in bundle.user_prompt and rationale not in bundle.user_prompt
+        assert viewpoint in bundle.user_prompt and "对比两组耗时" in bundle.user_prompt
+    assert template["ending_action"] == poll and template["extraction_rationale"] == rationale
+    assert poll in prompts.build_trial_preview_prompt(template, TOPIC, MATERIALS).user_prompt
+
+
 @pytest.mark.parametrize(
     ("count", "budget"), [(0, 3200), (2, 3200), (3, 2200), (4, 2200), (5, 1500)]
 )

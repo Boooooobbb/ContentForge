@@ -422,12 +422,6 @@ export function StudioPage() {
     [topic],
   );
 
-  const selectedTemplate = useMemo(
-    () => activeTemplates.find((t) => t.id === selectedTemplateId) ?? null,
-    [activeTemplates, selectedTemplateId],
-  );
-
-
   const charCount = draftCharCount(draftMarkdown);
 
   const setFocusMode = (nextFocus: boolean) => {
@@ -1538,7 +1532,6 @@ export function StudioPage() {
             <DraftEditorPane
               key={[article?.id, article?.generation_count, selectedVariantId].join('-')}
               article={article}
-              selectedTemplate={selectedTemplate}
               draftTitle={draftTitle}
               draftMarkdown={draftMarkdown}
               activeRefIndex={activeRefIndex}

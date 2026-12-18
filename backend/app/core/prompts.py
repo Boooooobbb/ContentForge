@@ -177,7 +177,7 @@ VARIANT_BLUEPRINTS: tuple[dict[str, Any], ...] = (
         "editorial_focus": (
             "【切入角度：事实深挖版】先写素材里一处具体变化，点出谁做了什么。"
             "沿着这件事往下追，解释哪个环节变了、谁受到影响，再给出判断。"
-            "有可比的前后数据再作对照，保留比较条件。"
+            "有可比的前后数据再作对照，保留比较条件。收尾时回到其中一个细节，写出它为什么让作者在意。"
         ),
     },
     {
@@ -189,6 +189,7 @@ VARIANT_BLUEPRINTS: tuple[dict[str, Any], ...] = (
             "【切入角度：观点犀利版】开篇直接回答读者面临的一个选择，优先保留作者自己的判断和措辞。"
             "选出最能检验这个判断的事实，讲清在什么条件下会改变主意。"
             "没有个人观点时，只给证据能支撑的判断。不要为制造冲突虚构流行观点。"
+            "收尾时写出权衡过后自己最看重的东西，或仍有的一点保留，别重复开头的结论。"
         ),
     },
 )
@@ -265,6 +266,9 @@ AI_CLICHE_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+_DRAFT_ENDING = "用一个自然段写出作者感想，紧扣前文的具体细节，用陈述句收尾。"
+
+
 WECHAT_EDITORIAL_CRAFT_RULES: str = """【给微信公众号读者写一篇可以独立阅读的原创文章】
 先想清楚读者是谁、正在遇到什么问题、读完能做出什么判断。围绕一个读者问题组织全文，用作者自己的话给出清晰、有依据的回答。作者有个人观点时优先围绕它展开，不能把猜测写成事实。
 
@@ -279,7 +283,10 @@ WECHAT_EDITORIAL_CRAFT_RULES: str = """【给微信公众号读者写一篇可�
 个人观点里有具体用词、疑问或保留意见时，保留原意和语气，让事实回应它。不要把疑问写成定论，不替作者编造亲测经历、对话或心理活动。
 禁止逐家复述报道、按媒体或发稿时间串联段落、罗列出处、展示资料核对过程。避免“综合多家媒体”“两篇报道都提到”“现有摘要没有说明”“从这些素材可以看出”等编辑口吻。只在责任归属、直接引语或尚未证实的说法确有必要时点明主体。不能把厂商自述写成公认事实，不能冒充亲身体验。
 按意思分段，长短随内容变化。举例、解释和判断可放在一起，不必每节都先提问、列三点、再总结。模板里的写作指令不要写进正文。
-写到问题得到回答就停。模板要求互动时，围绕文章里确有分歧的选择来问，避免泛泛征求评论。
+
+【最后一段写作者感想，优先于模板和选题简报中的收尾要求】
+顺着正文里一处让人在意的细节往下想一层，写清它让你对这件事多了怎样的理解、欣赏或顾虑。作者给了个人观点，就沿用那句话里的口气和分寸。可以用第一人称表达判断，不虚构经历、情绪或立场转变。
+让这段话自然接在正文后面，不另起「写在最后」「我的感想」等小标题。不要复述提纲、喊口号或强行升华。不向读者提问，不抛二选一，不邀请留言、点赞或关注。最后一句用陈述句，写完即停。
 
 【交稿前通读，不输出修改过程】
 检查相邻段落是否反复用「这意味着」起头或套用「不是……而是……」。保留必要的对比，其余直接写具体变化。删去重复解释、空泛升华和没有新信息的段落。
@@ -423,6 +430,7 @@ def compile_editorial_brief(
     length_preset: str = "standard",
     style_preset: str = "balanced",
     variant_blueprint: dict[str, Any] | None = None,
+    ending_action: str = _DRAFT_ENDING,
     indexed_materials: list[dict[str, Any]] | None = None,
     material_cards_in_payload: bool = False,
 ) -> str:
@@ -523,9 +531,6 @@ def compile_editorial_brief(
     cite_rules = str(
         template.get("case_citation_rules") or "所有核心事实句末标 [1]/[2]，严禁脱离素材杜撰。"
     )
-    ending_action = str(
-        template.get("ending_action") or "落在最后一个有用的细节或判断上，不另写总结。"
-    )
 
     tpl_lines = [
         f"- **模板名称**：{tpl_name}",
@@ -584,7 +589,7 @@ def _draft_json_schema_instructions(*, require_distinct_angle: bool = False) -> 
         '  "outline": ["按正文顺序逐项写出各节的具体要点，条数随内容而定，不写结构标签"],\n'
         '  "content_markdown": "适合手机阅读的 Markdown 正文，从第一段直接写起'
         '（不要重复输出 # 主标题，不要输出 > 模板骨架 等提示词元信息，也不要手动拼接参考来源附录）；'
-        '用 ## 小标题推进同一个读者问题，给出具体、有依据的判断。"\n'
+        '用 ## 小标题推进同一个读者问题，给出具体、有依据的判断。最后一段写作者感想。"\n'
         "}"
     )
 
@@ -668,7 +673,12 @@ def build_variant_prompt(
 
     payload: dict[str, Any] = {
         "topic": topic,
-        "template": {k: v for k, v in template.items() if k != "writing_memory"},
+        # Legacy templates can ask for a reader poll in both the ending and its rationale.
+        # The brief supplies the closing instruction without modifying the saved template.
+        "template": {
+            k: v for k, v in template.items()
+            if k not in {"writing_memory", "ending_action", "extraction_rationale"}
+        },
         "materials": indexed_materials,
         "personal_viewpoint": personal_viewpoint,
         "instruction": instruction,
@@ -827,6 +837,8 @@ def build_trial_preview_prompt(
         template=template,
         length_preset="concise",
         style_preset="balanced",
+        # Template previews still evaluate the original structure, including its ending.
+        ending_action=template.get("ending_action") or _DRAFT_ENDING,
         indexed_materials=indexed,
     )
     user_prompt = (
