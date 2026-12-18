@@ -357,7 +357,7 @@ def _serialize_article(
         "editorial_plan": selected.get("editorial_plan"),
         "annotations": _state_items(_read_studio_state(db, _annotations_key(article.id))),
         "personal_viewpoint": article.personal_viewpoint,
-        "status": article.status,
+        "status": ArticleStatus.from_storage(article.status),
         "publish_url": article.publish_url,
         "self_rating": article.self_rating,
         "review_note": article.review_note,

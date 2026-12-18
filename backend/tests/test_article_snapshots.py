@@ -28,7 +28,7 @@ def test_selected_draft_and_external_publication(client):
     chosen = article["draft_variants"][1]
     ok(client.post(path + "/select-variant", json={"variant_id": chosen["id"]}))
     body = "你遇到过选题瓶颈吗？\n\n" + chosen["content_markdown"]
-    ok(client.put(path, json={"content_markdown": body, "status": "ready"}))
+    ok(client.put(path, json={"content_markdown": body, "status": "draft"}))
     url = f"{BASE}/articles/{article['id']}"
     payload = {
         "status": "published",

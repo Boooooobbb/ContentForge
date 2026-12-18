@@ -312,8 +312,8 @@ def test_switch_preserves_unsaved_edits_and_save_syncs_the_active_variant(
     assert all(switched["draft_variants"][0][field] == value for field, value in current.items())
 
     saved_fields = {"title": "定稿", "title_options": [], "outline": ["提纲"], "content_markdown": ""}
-    saved = _ok(client.put(article_path, json={**saved_fields, "status": "ready"}))
-    assert saved["status"] == "ready"
+    saved = _ok(client.put(article_path, json={**saved_fields, "status": "draft"}))
+    assert saved["status"] == "draft"
     assert all(saved["draft_variants"][1][field] == value for field, value in saved_fields.items())
     missing = client.post(
         f"{article_path}/select-variant", json={"variant_id": "missing", "current_title": "不可提交"}

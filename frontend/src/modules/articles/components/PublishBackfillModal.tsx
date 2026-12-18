@@ -10,6 +10,7 @@ import {
 import { Badge, Button, Modal, PillChip, SectionLabel } from '@/shared/components/ui';
 import {
   ARTICLE_STATUS_LABELS,
+  ARTICLE_STATUSES,
   SELF_RATING_LABELS,
   type Article,
   type ArticleStatus,
@@ -28,13 +29,6 @@ interface PublishBackfillModalProps {
     payload: PublishBackfillPayload,
   ) => Promise<void>;
 }
-
-const STATUS_OPTIONS: ArticleStatus[] = [
-  'draft',
-  'in_review',
-  'ready',
-  'published',
-];
 
 const RATING_OPTIONS: Array<{
   value: SelfRating;
@@ -185,7 +179,7 @@ export function PublishBackfillModal({
         <div className="space-y-2">
           <SectionLabel>当前稿件状态</SectionLabel>
           <div className="flex flex-wrap items-center gap-2">
-            {STATUS_OPTIONS.map((opt) => (
+            {ARTICLE_STATUSES.map((opt) => (
               <PillChip
                 key={opt}
                 active={status === opt}

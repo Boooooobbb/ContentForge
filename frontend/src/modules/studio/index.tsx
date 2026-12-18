@@ -21,6 +21,7 @@ import {
 } from '@/shared/components/ui';
 import {
   ARTICLE_STATUS_LABELS,
+  ARTICLE_STATUSES,
   TEMPLATE_CATEGORY_LABELS,
   type Article,
   type ArticleAnnotation,
@@ -70,13 +71,6 @@ interface FeedbackBanner {
   variant: 'info' | 'success' | 'warning' | 'error';
   message: string;
 }
-
-const STATUS_OPTIONS: ArticleStatus[] = [
-  'draft',
-  'in_review',
-  'ready',
-  'published',
-];
 
 const LENGTH_PRESET_OPTIONS: Array<{
   value: WritingLengthPreset;
@@ -1185,7 +1179,7 @@ export function StudioPage() {
                   aria-label="稿件状态"
                   className="rounded-[6px] border border-[#d1d1cd] bg-[#fdfbfa] px-2 py-0.5 text-[11px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none"
                 >
-                  {STATUS_OPTIONS.map((statusKey) => (
+                  {ARTICLE_STATUSES.map((statusKey) => (
                     <option key={statusKey} value={statusKey}>
                       {ARTICLE_STATUS_LABELS[statusKey]}
                     </option>

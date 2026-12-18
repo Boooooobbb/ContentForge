@@ -39,9 +39,12 @@ class TemplateStatus(str, Enum):
 
 class ArticleStatus(str, Enum):
     DRAFT = "draft"
-    IN_REVIEW = "in_review"
-    READY = "ready"
     PUBLISHED = "published"
+
+    @classmethod
+    def from_storage(cls, value: str) -> str:
+        """Group legacy unpublished states under drafts without rewriting saved articles."""
+        return cls.PUBLISHED.value if value == cls.PUBLISHED.value else cls.DRAFT.value
 
 
 class SelfRating(str, Enum):

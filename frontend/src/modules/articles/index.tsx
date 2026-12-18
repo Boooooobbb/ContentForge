@@ -23,6 +23,7 @@ import {
 } from '@/shared/components/ui';
 import {
   ARTICLE_STATUS_LABELS,
+  ARTICLE_STATUSES,
   SELF_RATING_LABELS,
   TEMPLATE_CATEGORY_LABELS,
   type Article,
@@ -41,10 +42,7 @@ import { PublishBackfillModal } from './components/PublishBackfillModal';
 
 const STATUS_FILTER_TABS: Array<{ value: ArticleStatus | ''; label: string }> = [
   { value: '', label: '全部' },
-  { value: 'draft', label: ARTICLE_STATUS_LABELS.draft },
-  { value: 'in_review', label: ARTICLE_STATUS_LABELS.in_review },
-  { value: 'ready', label: ARTICLE_STATUS_LABELS.ready },
-  { value: 'published', label: ARTICLE_STATUS_LABELS.published },
+  ...ARTICLE_STATUSES.map(value => ({ value, label: ARTICLE_STATUS_LABELS[value] })),
 ];
 
 function renderSelfRatingBadge(rating: SelfRating | null) {

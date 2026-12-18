@@ -16,7 +16,8 @@ export type TemplateCategory =
 
 export type TemplateStatus = 'draft_pending' | 'active' | 'disabled';
 
-export type ArticleStatus = 'draft' | 'in_review' | 'ready' | 'published';
+export const ARTICLE_STATUSES = ['draft', 'published'] as const;
+export type ArticleStatus = (typeof ARTICLE_STATUSES)[number];
 
 export type SelfRating = 'good' | 'average' | 'poor';
 
@@ -454,8 +455,6 @@ export const TOPIC_STATUS_LABELS: Record<TopicStatus, string> = {
 
 export const ARTICLE_STATUS_LABELS: Record<ArticleStatus, string> = {
   draft: '草稿',
-  in_review: '待审',
-  ready: '可发',
   published: '已发',
 };
 

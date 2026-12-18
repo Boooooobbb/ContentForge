@@ -526,7 +526,7 @@ def seed_database(db: Session) -> bool:
     db.add_all(topic_links)
     db.flush()
 
-    # 5. Seed Articles covering draft, in_review, ready, and 2 published (good + poor)
+    # 5. Three drafts and two published articles (good + poor).
     def _cite(idx: int, mat: Material) -> dict[str, object]:
         return {
             "ref_index": idx,
@@ -610,7 +610,7 @@ def seed_database(db: Session) -> bool:
         ),
         citations=[_cite(1, materials[3]), _cite(2, materials[4])],
         personal_viewpoint="轻量工具的价值在于 10 分钟跑通闭环，而不是堆砌看似高级的重型基础设施。",
-        status=ArticleStatus.IN_REVIEW.value,
+        status=ArticleStatus.DRAFT.value,
         publish_url="",
         self_rating=None,
         review_note="待二次核对文末实测步骤描述。",
@@ -644,7 +644,7 @@ def seed_database(db: Session) -> bool:
         ),
         citations=[_cite(1, materials[5]), _cite(2, materials[6])],
         personal_viewpoint="价格打穿地板后，决定内容中台上限的只剩你的结构模板和素材质量。",
-        status=ArticleStatus.READY.value,
+        status=ArticleStatus.DRAFT.value,
         publish_url="",
         self_rating=None,
         review_note="已校对完毕，排期明早 8:30 推送。",

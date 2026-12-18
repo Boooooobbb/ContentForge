@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from fastapi.testclient import TestClient
 
 from app.core.database import get_db
-from app.core.models import DraftSnapshot, FinalSnapshot, RuntimeKV
+from app.core.models import Article, DraftSnapshot, FinalSnapshot, RuntimeKV
 from app.main import app
 from app.modules.sources.service import _parse_feed_xml
 
@@ -24,6 +24,29 @@ def test_health_endpoint(client: TestClient) -> None:
     data = _assert_ok(client.get("/api/v1/health"))
     assert data["status"] == "ok"
     assert set(data["modules"]) == {"sources", "topics", "templates", "studio", "articles"}
+
+
+def test_retired_article_states_are_visible_as_drafts(client: TestClient) -> None:
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        legacy = [Article(title=status, status=status, content_markdown="原文")
+                  for status in ("in_review", "ready")]
+        db.add_all(legacy)
+        db.commit()
+        ids = {row.id: row.status for row in legacy}
+
+    path = "/api/v1/articles"
+    for query in ("", "?status=draft"):
+        items = _assert_ok(client.get(path + query))["items"]
+        assert {a["id"] for a in items if a["status"] == "draft"} >= ids.keys()
+        assert all(a["status"] in {"draft", "published"} for a in items)
+    published = _assert_ok(client.get(path + "?status=published"))["items"]
+    assert published and all(a["status"] == "published" and a["id"] not in ids for a in published)
+    for article_id, retired in ids.items():
+        data = _assert_ok(client.get(f"/api/v1/studio/context?article_id={article_id}"))["article"]
+        assert data["status"] == "draft" and data["content_markdown"] == "原文"
+        assert client.get(path, params={"status": retired}).status_code == 400
+        assert client.patch(f"{path}/{article_id}/publish", json={"status": retired}).status_code == 422
+        assert client.put(f"/api/v1/studio/articles/{article_id}", json={"status": retired}).status_code == 422
 
 
 def test_rss_and_atom_xml_parser() -> None:
@@ -441,11 +464,11 @@ def test_module4_studio_and_module5_articles_closed_loop(client: TestClient) -> 
             f"/api/v1/studio/articles/{article_id}",
             json={
                 "title": "精修定稿：为什么 25 分钟稳定出稿靠的是骨皮分离？",
-                "status": "ready",
+                "status": "draft",
             },
         )
     )
-    assert saved["status"] == "ready"
+    assert saved["status"] == "draft"
     assert saved["title"] == "精修定稿：为什么 25 分钟稳定出稿靠的是骨皮分离？"
 
     wechat = _assert_ok(client.post(f"/api/v1/studio/articles/{article_id}/export-wechat"))

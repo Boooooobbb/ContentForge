@@ -73,7 +73,7 @@ def _enrich_articles(
                 "content_markdown": article.content_markdown if include_content else "",
                 "citations": list(article.citations or []) if include_content else [],
                 "personal_viewpoint": article.personal_viewpoint,
-                "status": article.status,
+                "status": ArticleStatus.from_storage(article.status),
                 "publish_url": article.publish_url,
                 "self_rating": article.self_rating,
                 "review_note": article.review_note,
@@ -109,7 +109,8 @@ def list_articles(
         status_val = status.strip()
         if status_val not in {s.value for s in ArticleStatus}:
             raise HTTPException(status_code=400, detail=f"无效的稿件状态: {status_val}")
-        stmt = stmt.where(Article.status == status_val)
+        published = Article.status == ArticleStatus.PUBLISHED.value
+        stmt = stmt.where(published if status_val == ArticleStatus.PUBLISHED.value else ~published)
 
     if template_id is not None:
         stmt = stmt.where(Article.template_id == template_id)

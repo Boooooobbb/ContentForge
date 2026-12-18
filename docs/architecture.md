@@ -111,7 +111,7 @@ flowchart LR
 | `TopicStatus` | `pending` / `selected` / `starred` / `ignored` / `drafted` | 待选 / 已选定 / 已标星 / 已忽略 / 已生成初稿 | 模块 2 今日可写清单状态 |
 | `TemplateCategory` | `quick_comment` / `deep_dive` / `tool_review` / `opinion_clash` | ① 快讯速评 / ② 深度拆解 / ③ 工具实测 / ④ 观点对垒 | 模块 3 预置 4 类核心骨架 |
 | `TemplateStatus` | `draft_pending` / `active` / `disabled` | 草稿待验证 / 启用 / 停用 | 模块 3 模板生命周期 |
-| `ArticleStatus` | `draft` / `in_review` / `ready` / `published` | 草稿 / 待审 / 可发 / 已发 | 模块 4–5 稿件流转状态 |
+| `ArticleStatus` | `draft` / `published` | 草稿 / 已发 | 模块 4–5 稿件流转状态 |
 | `SelfRating` | `good` / `average` / `poor` | 好 / 一般 / 差 | 模块 5 轻量效果自评 |
 
 ---
@@ -316,7 +316,7 @@ erDiagram
 | `content_markdown` | Text | `""` | Markdown 正文（含 `[1]`、`[2]` 素材引用标记） |
 | `citations` | JSON (`list[dict]`) | `[{ref_index, material_id, title, url, source_name, snippet}]` | 可引用素材 / 来源链接清单（支撑左右对照点击溯源） |
 | `personal_viewpoint` | Text | `""` | 一句话个人观点 / 切入角度 |
-| `status` | String | Default `"draft"` | `draft` / `in_review` / `ready` / `published` |
+| `status` | String | Default `"draft"` | `draft` / `published` |
 | `publish_url` | String | `""` | 公众号正式发布链接（标记 `published` 时必填） |
 | `self_rating` | String | Nullable | 效果自评标签：`good` / `average` / `poor` |
 | `review_note` | Text | `""` | 一句复盘备注 |
@@ -381,7 +381,7 @@ erDiagram
 | `GET` | `/api/v1/studio/context` | Query: `topic_id?`, `article_id?` | 聚合工作台上下文：加载 **仅 `active` 状态模板**、定位话题（按 `topic_id` -> `article.topic_id` -> 最新非忽略话题）、返回关联素材 + 素材池可选列表及已有稿件 | `StudioContext` |
 | `POST` | `/api/v1/studio/generate` | `{ topic_id, material_ids, template_id, personal_viewpoint?, variant_count? }` | 校验模板为 `active`，调用 `LLMClient.generate_draft_variants()`。默认同时起草事实深挖版和观点犀利版，每套含 3 版标题、大纲、正文和引用清单。创建 `Article(status="draft")` 并将对应话题标记为 `drafted` | `Article` |
 | `POST` | `/api/v1/studio/articles/{article_id}/regenerate` | `{ template_id?, personal_viewpoint?, instruction?, material_ids?, variant_count? }` | 支持换模板或补充观点后重写，替换本轮方案并将 `generation_count` 加 1。生成和重写均接受 `variant_count` 为 1 或 2，默认 2。旧稿在重写前仍可切换已保存的第三套方案 | `Article` |
-| `PUT` | `/api/v1/studio/articles/{article_id}` | `{ title?, outline?, content_markdown?, status?, personal_viewpoint? }` | 保存人工精修内容及状态推进（`draft -> in_review -> ready -> published`） | `Article` |
+| `PUT` | `/api/v1/studio/articles/{article_id}` | `{ title?, outline?, content_markdown?, status?, personal_viewpoint? }` | 保存人工精修内容及状态推进（`draft -> published`） | `Article` |
 | `POST` | `/api/v1/studio/articles/{article_id}/export-wechat` | 无 | 将 `content_markdown` 转换为保留基础排版的内联样式公众号 HTML 与纯文本，配合前端 `ClipboardItem` 一键复制 | `{ html, plain_text, title }` |
 
 ### 5.5 模块 5：稿件堆（`/api/v1/articles`）
