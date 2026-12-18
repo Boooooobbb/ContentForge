@@ -16,8 +16,7 @@ import {
   type SelfRating,
 } from '@/shared/types';
 import { apiRequest } from '@/shared/api';
-import { memoryId, type FinalState } from '@/shared/WritingMemory';
-import type { PublishBackfillPayload } from '../api';
+import type { FinalState, PublishBackfillPayload } from '../api';
 
 interface PublishBackfillModalProps {
   open: boolean;
@@ -72,7 +71,6 @@ export function PublishBackfillModal({
   const [reviewNote, setReviewNote] = useState<string>('');
   const [snapshot, setSnapshot] = useState<FinalState | null>(null);
   const [failed, setFailed] = useState(false);
-  const [learn, setLearn] = useState(true);
   const [source, setSource] = useState('workspace');
   const [body, setBody] = useState('');
   const [title, setTitle] = useState('');
@@ -91,7 +89,6 @@ export function PublishBackfillModal({
     let active = true;
     apiRequest<FinalState>('/articles/' + article.id + '/final').then(data => {
       if (!active) return;
-      setLearn(data.final?.learning ?? data.has_draft);
       setSource(data.final ? 'saved' : 'workspace');
       setTitle(data.final?.title ?? article.title);
       setBody(data.final?.body ?? '');
@@ -130,8 +127,6 @@ export function PublishBackfillModal({
     await onSubmit(article.id, {
       ...(status === 'published' && snapshot ? {
         expected_updated_at: snapshot.updated_at,
-        ...(source !== 'saved' || learn !== snapshot.final?.learning
-          ? {memory_id: memoryId, learn_style: learn && !!memoryId} : {}),
         use_workspace: source === 'workspace',
         ...(source === 'external' ? {final_title: title.trim(), final_body: body.trim()} : {}),
       } : {}),
@@ -236,7 +231,7 @@ export function PublishBackfillModal({
 
         {status === 'published' && (
           <div className="min-w-0 space-y-2 rounded-xl border border-[#dce5df] bg-[#f4f8f5] p-3 text-[13px] leading-5 text-[#494c46]">
-            <h3 className="font-medium text-[#016a71]">确认终稿 · 写作记忆</h3>
+            <h3 className="font-medium text-[#016a71]">确认终稿</h3>
             {failed ? <p role="alert">无法读取终稿，请检查网络后重新打开。</p> : !snapshot ? <p>正在核对版本…</p> : <>
               <select value={source} aria-label="终稿来源" onChange={e => setSource(e.target.value)}
                 className="w-full rounded-lg border border-[#d1d1cd] bg-white p-2">
@@ -264,16 +259,8 @@ export function PublishBackfillModal({
                   {snapshot.final.changes.title_changed && ' · 已改标题'}
                   <br />新增 {snapshot.final.changes.added_lines} 行 · 移除 {snapshot.final.changes.removed_lines} 行
                 </p>}
-                <p>{snapshot.final.signals.join(' · ')}</p>
                 <div className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-white p-3 [overflow-wrap:anywhere]">{snapshot.final.body}</div>
               </details>}
-              {snapshot.has_draft && memoryId ? <>
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={learn} onChange={e => setLearn(e.target.checked)}
-                    className="accent-[#016a71]" /> 从这篇终稿学习我的表达
-                </label>
-                <p className="text-xs text-[#72706b]">仅计入当前浏览器的同一 IP 和文体。取消勾选后本篇不参与学习。</p>
-              </> : <p>缺少原始初稿或浏览器存储不可用，本次仅留存终稿。</p>}
             </>}
           </div>
         )}

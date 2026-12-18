@@ -16,7 +16,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import writing_memory
+from app.core import article_snapshots
 from app.core.draft_quality import evaluate_draft_quality, without_sources
 from app.core.image_gen import (
     SUPPORTED_IMAGE_RATIOS,
@@ -667,7 +667,7 @@ async def _generate_variants(
             db, article, state["selected_variant_id"], items, _writing_controls(state),
             variant_count, set(state.get("pending_images", [])),
         )
-        writing_memory.remember_variant(db, article, variant)
+        article_snapshots.append_variant(db, article, variant)
         db.commit()
         event: dict[str, Any] = {"variant": variant}
         if removed:
@@ -917,7 +917,7 @@ async def generate_article_draft(
         db.flush()
         _store_variant_images(db, article.id, variants, batch)
         article.content_markdown = selected["content_markdown"]
-        writing_memory.remember_draft(db, article, template, variants)
+        article_snapshots.save_draft(db, article, variants)
         _save_generated_variants(db, article, selected["id"], variants, writing_controls, payload.variant_count)
         db.commit()
         db.refresh(article)
@@ -929,9 +929,7 @@ async def generate_article_draft(
         materials=materials,
         images=selected_images(db, materials, payload.report_image_ids),
         automatic_images=not payload.report_image_ids,
-        template=writing_memory.writing_template(
-            db, payload.memory_id, template, _serialize_template(template)
-        ),
+        template=_serialize_template(template),
         personal_viewpoint=payload.personal_viewpoint,
         variant_count=payload.variant_count,
         fallback_title=topic.title,
@@ -1028,7 +1026,7 @@ async def regenerate_article_draft(
         article.generation_count = (article.generation_count or 1) + 1
         article.updated_at = utcnow()
 
-        writing_memory.remember_draft(db, article, template, variants)
+        article_snapshots.save_draft(db, article, variants)
         removed = _save_generated_variants(
             db, article, selected["id"], variants, writing_controls, payload.variant_count, previous_images
         )
@@ -1046,9 +1044,7 @@ async def regenerate_article_draft(
         materials=materials,
         images=selected_images(db, materials, payload.report_image_ids),
         automatic_images=not payload.report_image_ids,
-        template=writing_memory.writing_template(
-            db, payload.memory_id, template, _serialize_template(template)
-        ),
+        template=_serialize_template(template),
         personal_viewpoint=viewpoint,
         instruction=instruction,
         variant_count=payload.variant_count,
@@ -1316,7 +1312,6 @@ def _persist_annotation_revisions(
         _refresh_variant_quality(db, article, target, writing_controls["length_preset"])
         _write_studio_state(db, _variants_key(article_id), {**variant_state, "items": variants})
     article.updated_at = utcnow()
-    writing_memory.record_ai_edits(db, article, variant_id, original_annotations, annotations)
     _write_studio_state(db, _annotations_key(article_id), {"items": annotations})
     db.commit()
     return article

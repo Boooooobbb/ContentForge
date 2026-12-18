@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, defer
 
-from app.core import writing_memory
+from app.core import article_snapshots
 from app.core.models import (
     Article,
     DraftSnapshot,
@@ -207,13 +207,9 @@ def publish_and_review_article(
     if payload.review_note is not None:
         article.review_note = payload.review_note
 
-    report = None
     if next_status == ArticleStatus.PUBLISHED.value:
-        report = writing_memory.publication(db, article, payload)
+        article_snapshots.save_final(db, article, payload)
     article.updated_at = utcnow()
     db.commit()
     db.refresh(article)
-    result = _enrich_articles(db, [article])[0]
-    if report is not None:
-        result["writing_report"] = report
-    return result
+    return _enrich_articles(db, [article])[0]

@@ -554,10 +554,6 @@ def compile_editorial_brief(
         f"- **结尾收束**：{ending_action}",
         f"- **模板禁用词（全文绝对禁止出现）**：{forbidden_text}",
     ]
-    memory = template.get("writing_memory")
-    if memory:
-        tpl_lines.append("个人写作偏好（仅影响表达，若冲突以本次要求、模板、禁用词和事实约束为准）")
-        tpl_lines.extend(f"- {rule}" for rule in memory.values())
     sections.append("### 四、模板骨架与风格边界\n" + "\n".join(tpl_lines))
 
     # 5. Grounded Material Cards
@@ -688,7 +684,7 @@ def build_variant_prompt(
 
     payload: dict[str, Any] = {
         "topic": topic,
-        "template": template,
+        "template": {k: v for k, v in template.items() if k != "writing_memory"},
         "materials": indexed_materials,
         "personal_viewpoint": personal_viewpoint,
         "instruction": instruction,

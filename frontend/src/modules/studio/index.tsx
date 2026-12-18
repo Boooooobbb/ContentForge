@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { memoryId, publicationMessage, WritingMemory } from '@/shared/WritingMemory';
 import { PublishBackfillModal } from '@/modules/articles/components/PublishBackfillModal';
 import { backfillArticlePublish, type PublishBackfillPayload } from '@/modules/articles/api';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -134,10 +133,8 @@ function parsePositiveInt(raw: string | null): number | null {
 
 export function StudioPage() {
   const navigate = useNavigate();
-  const [useMemory, setUseMemory] = useState(true);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  const [memoryVersion, setMemoryVersion] = useState(0);
   const incoming = useRef(useLocation().state as { topicId: number; reportKeys: string[] } | null);
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -616,7 +613,6 @@ export function StudioPage() {
         personal_viewpoint: personalViewpoint.trim(),
         length_preset: lengthPreset,
         style_preset: stylePreset,
-        memory_id: useMemory ? memoryId : undefined,
       };
 
       const res = article
@@ -673,7 +669,6 @@ export function StudioPage() {
           report_image_ids: reportImageIds,
           length_preset: lengthPreset,
           style_preset: stylePreset,
-          memory_id: useMemory ? memoryId : undefined,
         },
         article.id,
       );
@@ -791,9 +786,11 @@ export function StudioPage() {
       setDraftStatus(updated.status);
       invalidateCache('articles:');
       invalidateCache('studio:');
-      setMemoryVersion(v => v + 1);
       setPublishOpen(false);
-      setFeedback({ variant: 'success', message: publicationMessage(updated.writing_report) });
+      setFeedback({
+        variant: 'success',
+        message: updated.status === 'published' ? '终稿已保存。' : '稿件状态与复盘信息已更新。',
+      });
     } catch (error) {
       setFeedback({variant: 'error', message: error instanceof Error ? error.message : '终稿保存失败'});
       throw error;
@@ -1553,9 +1550,6 @@ export function StudioPage() {
                       </select>
                     </div>
                   </div>
-
-                  <WritingMemory key={memoryVersion} templateId={selectedTemplateId}
-                    enabled={useMemory} onChange={setUseMemory} disabled={actionsDisabled} />
 
                   <div className="space-y-2 border-t border-[#e5e3de] pt-3">
                     <div className="flex items-center justify-between text-[12px] font-normal text-[#72706b]">

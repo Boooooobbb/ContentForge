@@ -4,7 +4,6 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { publicationMessage } from '@/shared/WritingMemory';
 import { useNavigate } from 'react-router-dom';
 import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import {
@@ -195,7 +194,7 @@ export function ArticlesPage() {
         variant: 'success',
         message:
           updated.status === 'published'
-            ? publicationMessage(updated.writing_report)
+            ? '终稿已保存。'
             : `《${updated.title}》状态与复盘信息已更新。`,
       });
     } catch (err) {

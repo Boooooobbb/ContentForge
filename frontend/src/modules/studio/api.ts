@@ -62,7 +62,6 @@ export interface GenerateDraftPayload {
   personal_viewpoint: string;
   length_preset?: WritingLengthPreset;
   style_preset?: WritingStylePreset;
-  memory_id?: string;
 }
 
 export interface RegenerateArticlePayload {
@@ -73,7 +72,6 @@ export interface RegenerateArticlePayload {
   material_ids?: number[];
   length_preset?: WritingLengthPreset;
   style_preset?: WritingStylePreset;
-  memory_id?: string;
 }
 
 export interface SaveArticlePayload {

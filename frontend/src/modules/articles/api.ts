@@ -1,4 +1,3 @@
-import type { FinalReport } from '@/shared/WritingMemory';
 import { requestData } from '@/shared/api';
 import type {
   Article,
@@ -15,9 +14,24 @@ export interface ArticleFilterParams {
   limit?: number;
 }
 
+export interface FinalState {
+  updated_at: string;
+  original: { label: string; title: string; content_markdown: string } | null;
+  final: {
+    title: string;
+    body: string;
+    generation: number;
+    changes: {
+      added_lines?: number;
+      removed_lines?: number;
+      before_length?: number;
+      after_length?: number;
+      title_changed?: boolean;
+    };
+  } | null;
+}
+
 export interface PublishBackfillPayload {
-  memory_id?: string;
-  learn_style?: boolean;
   final_body?: string;
   final_title?: string;
   expected_updated_at?: string;
@@ -63,7 +77,7 @@ export async function fetchTemplatesForFilter(): Promise<{
 export async function backfillArticlePublish(
   articleId: number,
   payload: PublishBackfillPayload
-): Promise<{ data: Article & {writing_report?: FinalReport} }> {
+): Promise<{ data: Article }> {
   return requestData<Article>(
     `/articles/${articleId}/publish`, {
       method: 'PATCH',

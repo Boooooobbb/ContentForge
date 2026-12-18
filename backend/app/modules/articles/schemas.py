@@ -10,8 +10,6 @@ from app.core.responses import ArticleStatus, SelfRating
 class ArticlePublishRequest(BaseModel):
     """Publish proof backfill & lightweight self-review payload."""
 
-    memory_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
-    learn_style: bool | None = None
     final_title: str | None = Field(None, max_length=300)
     final_body: str | None = Field(None, max_length=200000)
     use_workspace: bool = False
