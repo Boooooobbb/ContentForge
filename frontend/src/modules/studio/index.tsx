@@ -63,13 +63,15 @@ import { StudioImagePanel } from './components/StudioImagePanel';
 import { getStudioEventId, StudioReports, useStudioReports } from './components/StudioReports';
 import { StudioInspectorPane, type StudioInspectorTab } from './components/StudioInspectorPane';
 import {
-  copyWechatRichText,
+  copyAndOpenWechat,
   downloadMarkdownFile,
+  WECHAT_MP_URL,
 } from './wechatExport';
 
 interface FeedbackBanner {
   variant: 'info' | 'success' | 'warning' | 'error';
   message: string;
+  showWechatLink?: boolean;
 }
 
 const LENGTH_PRESET_OPTIONS: Array<{
@@ -764,26 +766,21 @@ export function StudioPage() {
   const handleCopyWechat = async () => {
     if (!article || actionsDisabled || !startArticleMutation()) return;
     setIsExportingWechat(true);
+    setFeedback(null);
     try {
-      const saved = hasUnsavedChanges ? await persistEditor(article) : article;
-      if (!saved) return;
-
-      const exportRes = await exportStudioArticleWechat(article.id);
-      if (!isCurrentMutation()) return;
-
-      const mode = await copyWechatRichText(
-        exportRes.data.html,
-        exportRes.data.plain_text,
-      );
-      if (!isCurrentMutation()) return;
+      const result = await copyAndOpenWechat(async () => {
+        if (hasUnsavedChanges && !await persistEditor(article)) return null;
+        return (await exportStudioArticleWechat(article.id)).data;
+      }, isCurrentMutation);
+      if (!result || !isCurrentMutation()) return;
       setJustCopiedWechat(true);
       window.setTimeout(() => setJustCopiedWechat(false), 2600);
       setFeedback({
-        variant: 'success',
-        message:
-          mode === 'rich'
-            ? '已复制带排版样式的公众号富文本，可直接粘贴到公众号编辑器。'
-            : '当前浏览器不支持富文本剪贴板，已自动降级复制纯文本内容。',
+        variant: result.rich && result.opened ? 'success' : 'warning',
+        message: (result.rich ? '已复制排版正文。' : '仅复制了纯文本。') +
+          (result.opened ? '' : '请手动打开微信公众平台。') +
+          '登录后新建图文，在正文中粘贴（Ctrl+V / ⌘V）。',
+        showWechatLink: !result.opened,
       });
     } catch (err) {
       if (!isCurrentMutation()) return;
@@ -1289,6 +1286,7 @@ export function StudioPage() {
                 loading={isExportingWechat}
                 disabled={actionsDisabled}
                 onClick={() => void handleCopyWechat()}
+                title="复制排版正文并打开微信公众平台，登录后新建图文即可粘贴"
               >
                 {justCopiedWechat ? '已复制' : '复制到公众号'}
               </Button>
@@ -1305,6 +1303,11 @@ export function StudioPage() {
           {feedback && (
             <NoticeBanner
               variant={feedback.variant}
+              action={feedback.showWechatLink && (
+                <a href={WECHAT_MP_URL} target="_blank" rel="noopener noreferrer" className="font-medium underline">
+                  打开公众号后台
+                </a>
+              )}
               onDismiss={() => setFeedback(null)}
             >
               {feedback.message}
