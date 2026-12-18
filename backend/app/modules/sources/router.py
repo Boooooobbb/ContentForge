@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hmac
 import time
 from typing import Annotated, Any
@@ -12,7 +13,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.responses import ok
-from app.modules.sources import service, stories
+from app.modules.sources import report_cache, service, stories
+from app.modules.sources.report_cache import SyncSession
 from app.modules.sources.scheduler import sources_scheduler
 from app.modules.sources.schemas import (
     ManualMaterialCreate,
@@ -86,13 +88,13 @@ async def test_feed(payload: TestFeedRequest) -> dict[str, Any]:
 
 
 @router.post("/fetch-all")
-async def fetch_all_sources(db: DbSession) -> dict[str, Any]:
+async def fetch_all_sources(db: SyncSession) -> dict[str, Any]:
     """Fetch materials concurrently from all active RSS sources."""
     return ok(await service.fetch_all_active_sources(db))
 
 
 @router.post("/fetch-due")
-async def fetch_due_sources(db: DbSession) -> dict[str, Any]:
+async def fetch_due_sources(db: SyncSession) -> dict[str, Any]:
     """Fetch only active RSS sources that are currently due based on interval."""
     sources_scheduler.ensure_started_if_enabled()
     return ok(await service.fetch_due_sources(db))
@@ -100,7 +102,7 @@ async def fetch_due_sources(db: DbSession) -> dict[str, Any]:
 
 @router.post("/cron/fetch-due")
 async def cron_fetch_due_sources(
-    db: DbSession,
+    db: SyncSession,
     authorization: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
     """CRON_SECRET-protected endpoint for external or scheduled cloud RSS fetches."""
@@ -171,10 +173,22 @@ async def get_story(
 
 
 @router.get("/reports/{key}")
-async def get_report(key: str, response: Response) -> dict[str, Any]:
-    data = await stories.brief(key)
+async def get_report(key: str, response: Response, db: DbSession) -> dict[str, Any]:
+    data = report_cache.display_briefs(db, [key]).get(key)
+    if not data:
+        db.rollback()
+        data = await stories.brief(key)
     response.headers["Cache-Control"] = "private, no-cache"
     return ok(data)
+
+
+@router.get("/previews/{key}")
+def report_preview(key: str, db: DbSession) -> Response:
+    data = report_cache.thumbnails(db, [key]).get(key)
+    if not data:
+        raise HTTPException(404, "图片预览已过期")
+    return Response(base64.b64decode(data), media_type="image/webp",
+                    headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.post("/materials/{material_id}/reports")
@@ -277,7 +291,7 @@ def toggle_source(
 @router.post("/{source_id}/fetch")
 async def fetch_source(
     source_id: int,
-    db: DbSession,
+    db: SyncSession,
 ) -> dict[str, Any]:
     """Fetch & deduplicate RSS/Atom items for a single source."""
     return ok(await service.fetch_source(db, source_id))

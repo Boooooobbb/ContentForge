@@ -6,7 +6,7 @@ import { apiRequest } from './api';
 import { dedupeInFlight, getCached, invalidateCache, setCached } from './cache';
 import { Modal, Button } from './components/ui';
 import { ZoomImage } from './components/ZoomImage';
-import type { Material, StudioContext } from './types';
+import type { Material } from './types';
 
 interface Report {
   key: string;
@@ -60,6 +60,13 @@ interface ReportBrief {
   images: ReportImage[];
 }
 
+export interface TimelinePreview {
+  material_id: number;
+  story: Story;
+  fresh_ms: number;
+  briefs?: Record<string, ReportBrief>;
+}
+
 const storyCacheKey = (id: number) => 'aihot:story:' + id;
 // Show a recently visited timeline immediately while revalidating after one minute.
 const storyEntry = (id: number) => getCached<{ story: Story; freshUntil: number }>(storyCacheKey(id));
@@ -87,10 +94,15 @@ export function loadBrief(id: string): Promise<ReportBrief> {
     await apiRequest<ReportBrief>('/sources/reports/' + id)));
 }
 
-export function prepareReports(id: number, preview?: StudioContext['timeline_preview']) {
+export function prepareReports(id: number, preview?: TimelinePreview | null) {
   // Seed before the editor mounts. A newer local result takes precedence.
-  if (preview?.material_id === id && !storyEntry(id)) {
-    setCached(storyCacheKey(id), { story: preview.story, freshUntil: Date.now() + preview.fresh_ms });
+  if (preview?.material_id === id) {
+    if (!storyEntry(id)) {
+      setCached(storyCacheKey(id), { story: preview.story, freshUntil: Date.now() + preview.fresh_ms });
+    }
+    for (const [key, detail] of Object.entries(preview.briefs ?? {})) {
+      setCached(briefCacheKey(key), detail);
+    }
   }
   void loadStory(id).then(story => {
     for (const report of reportsBySource(story.reports).slice(0, 3)) {

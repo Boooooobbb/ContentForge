@@ -375,7 +375,7 @@ export interface Article {
 
 export interface StudioContext {
   topic: TopicBriefing | null;
-  timeline_preview?: { material_id: number; story: import('./StoryDialog').Story; fresh_ms: number } | null;
+  timeline_preview?: import('./StoryDialog').TimelinePreview | null;
   available_materials: Material[];
   selected_material_ids: number[];
   active_templates: Template[];

@@ -68,7 +68,9 @@ def clean_materials(db: Session, now: datetime) -> int:
         images_deleted = clean_unused(db, now)
         expire_sessions(db, now)
         db.execute(delete(RuntimeKV).where(
-            RuntimeKV.key.startswith("aihot:timeline:"), RuntimeKV.updated_at < now - timedelta(days=1)
+            (RuntimeKV.key.startswith("aihot:timeline:") | RuntimeKV.key.startswith("aihot:brief:")
+             | RuntimeKV.key.startswith("aihot:thumb:")),
+            RuntimeKV.updated_at < now - timedelta(days=1)
         ))
         if marker and marker.value.get("day", "") >= day:
             marker.value = {**marker.value, "images_deleted": images_deleted}

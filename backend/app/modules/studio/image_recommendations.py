@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.core.llm import get_llm_client
-from app.modules.sources import stories
+from app.modules.sources import report_cache, stories
 from app.modules.studio.report_images import read_preview
 from app.modules.studio.schemas import ImageRecommendationRequest
 
@@ -25,10 +25,11 @@ from app.modules.studio.schemas import ImageRecommendationRequest
 _BATCH_SIZE = 144
 
 
-def _tile(data: bytes) -> Image.Image | None:
+def _tile(data: bytes, compressed: bool = False) -> Image.Image | None:
     try:
         with Image.open(BytesIO(data), formats=["JPEG", "PNG", "WEBP", "GIF", "AVIF"]) as image:
-            if min(image.size) < 80 or image.width * image.height > 16_000_000:
+            # A validated tall screenshot may be narrower than 80px after compression.
+            if (not compressed and min(image.size) < 80) or image.width * image.height > 16_000_000:
                 return None
             image.thumbnail((312, 200))
             return ImageOps.exif_transpose(image).convert("RGBA")
@@ -80,7 +81,7 @@ _cache: OrderedDict[str, tuple[float, Gallery]] = OrderedDict()
 _pending: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Task[Gallery]] = {}
 
 
-async def _build_gallery(event: dict[str, Any]) -> Gallery:
+async def _build_gallery(event: dict[str, Any], details: dict, previews: dict[str, str]) -> Gallery:
     reports = event["reports"]
     report_limit, download_limit, decode_limit = (
         asyncio.Semaphore(9),
@@ -92,10 +93,13 @@ async def _build_gallery(event: dict[str, Any]) -> Gallery:
     async def preview(item):
         try:
             async with asyncio.timeout_at(deadline), download_limit:
-                data = await read_preview(client, item["thumbnail"], 5_000_000)
+                cached = previews.get(report_cache.digest(item["url"]))
+                data = base64.b64decode(cached) if cached else await read_preview(
+                    client, item["thumbnail"], 5_000_000
+                )
                 if data:
                     async with decode_limit:
-                        return await run_in_threadpool(_tile, data)
+                        return await run_in_threadpool(_tile, data, bool(cached))
         except TimeoutError:
             pass
         return None
@@ -108,7 +112,7 @@ async def _build_gallery(event: dict[str, Any]) -> Gallery:
     async def collect(report):
         try:
             async with asyncio.timeout_at(report_deadline), report_limit:
-                detail = await stories.brief(report["key"])
+                detail = details.get(report["key"]) or await stories.brief(report["key"])
         except (HTTPException, TimeoutError):
             return None
         group = [
@@ -167,7 +171,7 @@ async def _build_gallery(event: dict[str, Any]) -> Gallery:
     return Gallery(counts, batches)
 
 
-async def _gallery(material_id: int, event: dict[str, Any]) -> Gallery:
+async def _gallery(material_id: int, event: dict[str, Any], db: Session | None = None) -> Gallery:
     signature = ",".join(r["key"] for r in event["reports"])
     key = f"{material_id}:{signature}"
     entry = _cache.get(key)
@@ -176,9 +180,9 @@ async def _gallery(material_id: int, event: dict[str, Any]) -> Gallery:
         return entry[1]
     pending = (asyncio.get_running_loop(), key)
 
-    async def build():
+    async def build(details, previews):
         try:
-            gallery = await _build_gallery(event)
+            gallery = await _build_gallery(event, details, previews)
             if gallery.batches:
                 partial = gallery.counts["skipped_images"] or gallery.counts["skipped_reports"]
                 _cache[key] = (time.monotonic() + (30 if partial else 180), gallery)
@@ -190,13 +194,16 @@ async def _gallery(material_id: int, event: dict[str, Any]) -> Gallery:
             _pending.pop(pending, None)
 
     if pending not in _pending:
-        _pending[pending] = asyncio.create_task(build())
+        details = report_cache.briefs(db, [r["key"] for r in event["reports"]]) if db else {}
+        keys = {report_cache.digest(img["url"]) for d in details.values() for img in d["images"]}
+        previews = report_cache.thumbnails(db, list(keys)) if db else {}
+        _pending[pending] = asyncio.create_task(build(details, previews))
     return await asyncio.shield(_pending[pending])
 
 
 async def prepare(db: Session, material_id: int) -> dict[str, int]:
     event = await stories.story(db, material_id)
-    return (await _gallery(material_id, event)).counts
+    return (await _gallery(material_id, event, db)).counts
 
 
 async def recommend(
@@ -207,7 +214,7 @@ async def recommend(
 ) -> dict[str, Any]:
     start = time.monotonic()
     event = await stories.story(db, material_id)
-    gallery = await _gallery(material_id, event)
+    gallery = await _gallery(material_id, event, db)
     ready = time.monotonic()
     picks = []
     result = {"items": picks, **gallery.counts}

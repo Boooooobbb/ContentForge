@@ -24,6 +24,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
 from app.core.models import BEIJING, HotRank, Material, ReportImages, RuntimeKV, pool_start, utcnow
+from app.modules.sources import report_cache
 from app.modules.sources.service import (
     compute_title_fingerprint,
     compute_url_hash,
@@ -166,9 +167,15 @@ def timeline_preview(db: Session, materials: list[Material]) -> dict[str, Any] |
     age = max(0, time.time() - saved.get("checked", 0))
     if not saved or age >= _PREVIEW_SECONDS:
         return None
+    # Match the editor's default view: first report from each distinct source.
+    by_source = {}
+    for row in saved["event"]["reports"]:
+        by_source.setdefault(row["source"], row["key"])
+    details = report_cache.display_briefs(db, list(by_source.values())[:4])
     return {
         "material_id": mid, "story": saved["event"],
         "fresh_ms": max(0, int((_FRESH_SECONDS - age) * 1000)),
+        **({"briefs": details} if details else {}),
     }
 
 
@@ -327,12 +334,13 @@ async def select_reports(db: Session, material_id: int, keys: list[str]) -> list
         if any(key not in available for key in keys):
             raise HTTPException(409, "报道列表已更新，请刷新时间线后重新选择。")
     selected = [available[key] for key in dict.fromkeys(keys)]
+    cached = report_cache.briefs(db, list(dict.fromkeys(keys)))
     semaphore = asyncio.Semaphore(6)
 
     async def load(key: str) -> dict[str, Any]:
         async with semaphore:
             try:
-                return await brief(key)
+                return cached.get(key) or await brief(key)
             except HTTPException as exc:
                 source = available[key]["source"]
                 raise HTTPException(

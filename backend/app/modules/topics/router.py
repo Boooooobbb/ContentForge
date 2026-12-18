@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.responses import ok
+from app.modules.sources.report_cache import SyncSession
 from app.modules.topics import service
 from app.modules.topics.schemas import (
     ManualTopicCreate,
@@ -46,7 +47,7 @@ def list_topics(
 
 @router.post("/cluster")
 async def cluster_topics(
-    db: DbSession,
+    db: SyncSession,
     payload: TopicClusterRequest | None = Body(default=None),  # noqa: B008
 ) -> dict[str, Any]:
     """Select AIHOT ranks 1–4, optionally synchronizing the ranking first."""

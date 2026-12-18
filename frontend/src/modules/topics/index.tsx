@@ -244,6 +244,7 @@ export function TopicsPage() {
   const handleRefreshRanking = async () => {
     setRefreshing(true);
     try {
+      invalidateCache('aihot:');
       invalidateCache('topics:');
       invalidateCache('sources:');
       invalidateCache('studio:');

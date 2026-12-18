@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse
 
 import httpx
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
@@ -33,7 +33,7 @@ from app.core.models import (
 )
 from app.core.responses import SourceType
 from app.core.seed import AIHOT_HOT_URL, AIHOT_SOURCE_URL
-from app.modules.sources import aihot, state_store
+from app.modules.sources import aihot, report_cache, state_store
 from app.modules.sources.scheduler import compute_source_schedule, sources_scheduler
 from app.modules.sources.schemas import (
     ManualMaterialCreate,
@@ -673,6 +673,7 @@ def _ingest_source_fetch_result(
             seen_batch_titles.append((normalize_title(title), material, title))
 
     if fetch_mode != "failed":
+        warm_ids = []
         if ranked:
             db.flush()
             db.execute(delete(HotRank).where(HotRank.source_id == source.id))
@@ -684,11 +685,15 @@ def _ingest_source_fetch_result(
                 str(mat.id): item["title"] for mat, item in ranked
             }))
             for mat, item in ranked:
+                if 1 <= item["rank"] <= 4:
+                    warm_ids.append(mat.id)
                 db.add(HotRank(source_id=source.id, material_id=mat.id, rank=item["rank"],
                                source_count=item["source_count"], latest=item["latest"], synced_at=now))
         source.last_fetched_at = now
         source.updated_at = now
         db.commit()
+        if warm_ids and "ranking_tasks" in db.info:
+            db.info["ranking_tasks"].add_task(report_cache.warm_ranked, db.get_bind(), warm_ids)
         for mat in inserted_materials:
             db.refresh(mat)
     else:
@@ -923,7 +928,11 @@ async def fetch_due_sources(db: Session, *, scope: str = "due") -> dict[str, Any
 
 
 async def _scheduled_fetch_due_runner(db: Session) -> dict[str, Any]:
-    return await fetch_due_sources(db, scope="scheduled")
+    tasks = BackgroundTasks()
+    db.info["ranking_tasks"] = tasks
+    result = await fetch_due_sources(db, scope="scheduled")
+    await tasks()
+    return result
 
 
 # Register due-source runner on the lightweight periodic scheduler
