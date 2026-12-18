@@ -6,7 +6,7 @@ import { apiRequest } from './api';
 import { dedupeInFlight, getCached, invalidateCache, setCached } from './cache';
 import { Modal, Button } from './components/ui';
 import { ZoomImage } from './components/ZoomImage';
-import type { Material } from './types';
+import type { Material, StudioContext } from './types';
 
 interface Report {
   key: string;
@@ -87,7 +87,11 @@ export function loadBrief(id: string): Promise<ReportBrief> {
     await apiRequest<ReportBrief>('/sources/reports/' + id)));
 }
 
-export function prepareReports(id: number) {
+export function prepareReports(id: number, preview?: StudioContext['timeline_preview']) {
+  // Seed before the editor mounts. A newer local result takes precedence.
+  if (preview?.material_id === id && !storyEntry(id)) {
+    setCached(storyCacheKey(id), { story: preview.story, freshUntil: Date.now() + preview.fresh_ms });
+  }
   void loadStory(id).then(story => {
     for (const report of reportsBySource(story.reports).slice(0, 3)) {
       void loadBrief(report.key).catch(() => {});

@@ -5,10 +5,11 @@ from contextlib import contextmanager
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from app.core import llm
 from app.core.database import get_db
-from app.core.models import Material, ReportImages
+from app.core.models import Material, ReportImages, RuntimeKV, TopicBriefing, TopicMaterialLink
 from app.main import app
 from app.modules.sources import stories
 from app.modules.studio import service
@@ -20,6 +21,63 @@ def isolated_cache():
     stories._cache.clear()
     yield
     stories._cache.clear()
+
+
+def test_timeline_preview_survives_cold_starts_and_failed_refresh(client, monkeypatch):
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        item = Material(url="https://aihot.news/items/original", title="事件", source_name="AIHOT")
+        topic = TopicBriefing(title="新选题")
+        db.add_all([item, topic])
+        db.flush()
+        mid, tid = item.id, topic.id
+        db.add(TopicMaterialLink(topic_id=tid, material_id=mid))
+        db.commit()
+
+    calls = []
+    offline = False
+
+    async def read(path):
+        calls.append(path)
+        if offline:
+            raise HTTPException(502, "offline")
+        if path.startswith("/items/"):
+            return "/story/12345678-abcd-abcd-abcd-123456789abc"
+        return ("事件：测试\n1 篇报道 · 1 个信源\n报道时间线\n"
+                f"1. 12-15 09:10 · 媒体 · [版本{len(calls)}](https://aihot.news/items/a)")
+
+    monkeypatch.setattr(stories, "_read", read)
+    path = f"/api/v1/sources/materials/{mid}/story"
+
+    def preview():
+        data = client.get(f"/api/v1/studio/context?topic_id={tid}").json()["data"]
+        return data["timeline_preview"]
+
+    def age_cache(seconds):
+        stories._cache.clear()
+        with contextmanager(app.dependency_overrides[get_db])() as db:
+            row = db.get_one(RuntimeKV, f"aihot:timeline:{mid}")
+            row.value = {**row.value, "checked": row.value["checked"] - seconds}
+            db.commit()
+
+    assert preview() is None and not calls
+    first = client.get(path).json()["data"]
+    stories._cache.clear()
+    assert client.get(path).json()["data"] == first
+    assert preview()["story"] == first and preview()["fresh_ms"] > 0
+    assert len(calls) == 2
+    age_cache(90)
+    assert preview() == {"material_id": mid, "story": first, "fresh_ms": 0}
+    assert len(calls) == 2
+    updated = client.get(path).json()["data"]
+    assert updated != first and preview()["story"] == updated
+    assert len(calls) == 3 and calls[-1].startswith("/api/v1/agent/stories/")
+    offline = True
+    assert client.get(path + "?refresh=true").status_code == 502
+    assert preview()["story"] == updated
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        db.get_one(Material, mid).url = "https://aihot.news/items/replaced"
+        db.commit()
+    assert preview() is None
 
 
 def test_event_to_citations(client, monkeypatch):

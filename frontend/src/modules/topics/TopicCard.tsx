@@ -46,8 +46,7 @@ export function TopicCard({
   useEffect(() => {
     if (!eventId) return;
     // Warm the four public timelines after rendering. Only fetch briefs on intent.
-    const timer = window.setTimeout(() => void loadStory(eventId).catch(() => {}), 300);
-    return () => window.clearTimeout(timer);
+    void loadStory(eventId).catch(() => {});
   }, [eventId]);
   const prepareStudio = () => {
     if (eventId) prepareReports(eventId);

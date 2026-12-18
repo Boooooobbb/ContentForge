@@ -360,7 +360,7 @@ export function StudioPage() {
         const { data: ctx } = await dedupeInFlight(cacheKey, () => fetchStudioContext(opts));
         if (signal.aborted) return;
         const id = getStudioEventId(ctx.topic);
-        if (id) prepareReports(id);
+        if (id) prepareReports(id, ctx.timeline_preview);
         const initial = cached?.topics ?? (ctx.topic ? [ctx.topic] : []);
         applyStudioState(ctx, initial);
         setCached<StudioPageCache>(cacheKey, { ctx, topics: initial });

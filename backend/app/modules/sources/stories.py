@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import re
 import time
 from collections import OrderedDict
@@ -16,8 +17,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import String, cast, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, aliased
 
 from app.core.models import BEIJING, HotRank, Material, ReportImages, RuntimeKV, pool_start, utcnow
 from app.modules.sources.service import (
@@ -29,6 +33,8 @@ from app.modules.sources.web_extractor import _safe_http_get, validate_outbound_
 
 _BASE = "https://aihot.news"
 REPORT_LIMIT = 50
+_FRESH_SECONDS = 60
+_PREVIEW_SECONDS = 86400
 _cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 _inflight: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Task] = {}
 _clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient] = {}
@@ -130,20 +136,84 @@ def parse_story(body: str, story_id: str) -> dict[str, Any]:
     }
 
 
-async def story(db: Session, material_id: int, *, refresh: bool = False) -> dict[str, Any]:
+def _source(db: Session, material_id: int):
+    ranking = aliased(RuntimeKV)
     row = db.execute(
-        select(Material.url, HotRank.source_id)
+        select(Material.url, ranking.value.label("ids"), RuntimeKV.value.label("snapshot"))
+        .select_from(Material)
         .outerjoin(HotRank, HotRank.material_id == Material.id)
+        .outerjoin(ranking, ranking.key == "aihot:stories:" + cast(HotRank.source_id, String))
+        .outerjoin(RuntimeKV, RuntimeKV.key == f"aihot:timeline:{material_id}")
         .where(Material.id == material_id)
     ).first()
     match = _ITEM.fullmatch(row.url) if row else None
     if not match:
+        return None
+    story_id = (row.ids or {}).get(str(material_id))
+    saved = row.snapshot or {}
+    if saved.get("item") != match[1] or (story_id and saved.get("story_id") != story_id):
+        saved = {}
+    return match[1], story_id, saved
+
+
+def timeline_preview(db: Session, materials: list[Material]) -> dict[str, Any] | None:
+    """Include the last good timeline in the editor's initial response, without network I/O."""
+    mid = next((m.id for m in materials if _ITEM.fullmatch(m.url)), None)
+    source = _source(db, mid) if mid else None
+    if not source:
+        return None
+    _, _, saved = source
+    age = max(0, time.time() - saved.get("checked", 0))
+    if not saved or age >= _PREVIEW_SECONDS:
+        return None
+    return {
+        "material_id": mid, "story": saved["event"],
+        "fresh_ms": max(0, int((_FRESH_SECONDS - age) * 1000)),
+    }
+
+
+def _save_timeline(db: Session, mid: int, item: str, result: dict[str, Any]) -> None:
+    # Only public timeline metadata is shared, never selections, article text or API settings.
+    value = {**result, "item": item, "story_id": result["event"]["url"].rsplit("/", 1)[-1]}
+    now = utcnow()
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+    stmt = insert(RuntimeKV).values(key=f"aihot:timeline:{mid}", value=value, updated_at=now)
+    try:
+        db.execute(stmt.on_conflict_do_update(
+            index_elements=[RuntimeKV.key], set_={"value": value, "updated_at": now},
+            where=RuntimeKV.value["checked"].as_float() < result["checked"],
+        ))
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        logging.getLogger(__name__).warning("Could not cache AIHOT timeline for %s", mid)
+
+
+async def story(
+    db: Session, material_id: int, *, refresh: bool = False, cache_response: bool = False
+) -> dict[str, Any]:
+    source = _source(db, material_id)
+    if not source:
         raise HTTPException(404, "这条素材没有 AIHOT 事件详情。")
-    saved = db.get(RuntimeKV, f"aihot:stories:{row.source_id}") if row.source_id else None
-    story_id = saved.value.get(str(material_id)) if saved else None
-    return await _cached(
-        f"story:{story_id or match[1]}", 60, lambda: _load_story(match[1], story_id), refresh
+    item, story_id, saved = source
+    if cache_response:
+        # The timeline endpoint is read-only. Release the connection before waiting for AIHOT.
+        db.rollback()
+    if not refresh and saved and time.time() - saved["checked"] < _FRESH_SECONDS:
+        return saved["event"]
+
+    async def fetch():
+        # A former ranked item no longer has a HotRank row. Reuse its verified event ID.
+        known_id = story_id or (saved.get("story_id") if not refresh else None)
+        event = await _load_story(item, known_id)
+        return {"event": event, "checked": time.time()}
+
+    result = await _cached(
+        f"story:{story_id or item}", _FRESH_SECONDS, fetch, refresh
     )
+    if cache_response and result["checked"] > saved.get("checked", 0):
+        _save_timeline(db, material_id, item, result)
+    return result["event"]
 
 
 async def _load_story(item_key: str, story_id: str | None) -> dict[str, Any]:

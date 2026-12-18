@@ -1,7 +1,7 @@
 """Daily material retention. Call with a fresh session before serving requests."""
 
 import hashlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, select, text
@@ -67,6 +67,9 @@ def clean_materials(db: Session, now: datetime) -> int:
             )
         images_deleted = clean_unused(db, now)
         expire_sessions(db, now)
+        db.execute(delete(RuntimeKV).where(
+            RuntimeKV.key.startswith("aihot:timeline:"), RuntimeKV.updated_at < now - timedelta(days=1)
+        ))
         if marker and marker.value.get("day", "") >= day:
             marker.value = {**marker.value, "images_deleted": images_deleted}
             return 0

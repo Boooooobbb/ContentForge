@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Response
@@ -162,7 +163,9 @@ def list_materials(
 async def get_story(
     material_id: int, db: DbSession, response: Response, refresh: bool = False
 ) -> dict[str, Any]:
-    data = await stories.story(db, material_id, refresh=refresh)
+    started = time.monotonic()
+    data = await stories.story(db, material_id, refresh=refresh, cache_response=True)
+    response.headers["Server-Timing"] = f"timeline;dur={(time.monotonic() - started) * 1000:.0f}"
     response.headers["Cache-Control"] = "no-store" if refresh else "private, no-cache"
     return ok(data)
 

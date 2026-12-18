@@ -47,6 +47,7 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
   const recommendationKey = 'studio:recommendation:' + id + ':';
   const pending = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const path = '/sources/materials/' + id;
   const [eventId, setEventId] = useState(id);
@@ -61,6 +62,7 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
     setPreparing(false);
     setReused(false);
     setAttempt(0);
+    setRefreshing(false);
     setStory(id ? cachedStory(id) : null);
     setError('');
   }
@@ -82,7 +84,7 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
   }, [id]);
 
   useEffect(() => {
-    if (!id || !story?.reports.length) return;
+    if (!id || refreshing || !story?.reports.length) return;
     let active = true;
     // Only prepare public previews here. A model call always requires a click.
     const timer = window.setTimeout(() => {
@@ -98,7 +100,7 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
       window.clearTimeout(timer);
       setPreparing(false);
     };
-  }, [id, story, recommendationKey]);
+  }, [id, story, recommendationKey, refreshing]);
 
   async function recommend(context: WritingContext) {
     if (!story || !id || pending.current) return;
@@ -142,17 +144,17 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
   useEffect(() => {
     if (!id) return;
     let current = true;
+    setRefreshing(true);
     loadStory(id, attempt > 0).then(data => {
       if (current) setStory(data);
     }).catch(e => {
       if (current) setError(e instanceof Error ? e.message : '报道加载失败');
-    });
+    }).finally(() => { if (current) setRefreshing(false); });
     return () => { current = false; };
   }, [id, attempt]);
 
   function retry() {
     invalidateCache(recommendationKey);
-    setStory(null);
     setRecommendations(null);
     setRecommendError('');
     for (const key of keys) invalidateCache('aihot:report:' + key);
@@ -174,7 +176,7 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
 
   return {
     story, keys, setKeys, images, toggleImage, clearImages: () => setImages([]), error, retry, resolve,
-    recommendations, recommend, recommending, recommendError, preparing, reused,
+    recommendations, recommend, recommending, recommendError, preparing, reused, refreshing,
   };
 }
 
@@ -184,7 +186,7 @@ export function StudioReports({ timeline, disabled: busy, context }: {
   context: WritingContext;
 }) {
   const { story, keys, setKeys, images, toggleImage, clearImages, error, retry } = timeline;
-  const { recommendations: result, recommend, recommending, recommendError, preparing, reused } = timeline;
+  const { recommendations: result, recommend, recommending, recommendError, preparing, reused, refreshing } = timeline;
   const disabled = busy || recommending;
   const [showAll, setShowAll] = useState(false);
   const reports = story?.reports ?? [];
@@ -218,12 +220,13 @@ export function StudioReports({ timeline, disabled: busy, context }: {
             )}
             {story && <a href={story.url} target="_blank" rel="noreferrer" aria-label="打开 AIHOT 事件页"
               title="打开 AIHOT 事件页" className={iconButton}><ExternalLink size={15} /></a>}
-            <button type="button" onClick={retry} disabled={disabled || (!story && !error)}
+            <button type="button" onClick={retry} disabled={disabled || refreshing || (!story && !error)}
               title="刷新报道" aria-label="刷新报道" className={iconButton}>
-              <RefreshCw size={15} className={!story && !error ? 'animate-spin' : ''} />
+              <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
             </button>
           </div>
         </div>
+        {story && error && <p role="status" className="text-stone-500">更新失败，暂时显示上次的报道。</p>}
         {missing && <button disabled={disabled} className="text-red-700" onClick={() => setKeys([])}>所选报道已变化，点击清空重选</button>}
       </div>
       {story && !missing && (

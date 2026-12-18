@@ -833,6 +833,7 @@ def get_studio_context(
             if topic is not None
             else None
         ),
+        "timeline_preview": stories.timeline_preview(db, linked_materials),
         "available_materials": serialized_materials,
         "selected_material_ids": selected_material_ids,
         "active_templates": [_serialize_template(t) for t in active_templates],
