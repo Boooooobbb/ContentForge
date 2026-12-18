@@ -1,4 +1,4 @@
-"""Business logic for Module 5: Articles (稿件进度、发布回填与轻量周度复盘)."""
+"""Business logic for Module 5: Articles (稿件堆)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from app.core.models import (
     TopicBriefing,
     utcnow,
 )
-from app.core.responses import ArticleStatus, SelfRating, TopicStatus
+from app.core.responses import ArticleStatus, TopicStatus
 from app.modules.articles.schemas import ArticlePublishRequest
 
 
@@ -32,14 +32,14 @@ def _count_published_articles(db: Session) -> int:
     return int(count)
 
 
-def _enrich_articles_with_templates(
+def _enrich_articles(
     db: Session,
     articles: list[Article],
     *,
     include_content: bool = True,
-) -> tuple[list[dict[str, Any]], dict[int, Template]]:
+) -> list[dict[str, Any]]:
     if not articles:
-        return [], {}
+        return []
 
     topic_ids = {a.topic_id for a in articles if a.topic_id is not None}
     template_ids = {a.template_id for a in articles if a.template_id is not None}
@@ -82,17 +82,7 @@ def _enrich_articles_with_templates(
                 "updated_at": article.updated_at.isoformat() if article.updated_at else None,
             }
         )
-    return enriched, template_map
-
-
-def _enrich_articles(
-    db: Session,
-    articles: list[Article],
-    *,
-    include_content: bool = True,
-) -> list[dict[str, Any]]:
-    items, _ = _enrich_articles_with_templates(db, articles, include_content=include_content)
-    return items
+    return enriched
 
 
 def _apply_article_content_defer(stmt: Any, include_content: bool) -> Any:
@@ -180,56 +170,6 @@ def delete_article(db: Session, article_id: int, expected_updated_at: str) -> di
             topic.status = TopicStatus.PENDING.value
     db.commit()
     return {"deleted": True, "id": article_id}
-
-
-def get_weekly_review(db: Session, *, include_content: bool = True) -> list[dict[str, Any]]:
-    """Lightweight weekly review grouped by template (strictly no heavy analytics dashboard)."""
-    stmt = _apply_article_content_defer(
-        select(Article)
-        .where(Article.status == ArticleStatus.PUBLISHED.value)
-        .order_by(Article.updated_at.desc(), Article.id.desc()),
-        include_content,
-    )
-    published_rows = list(db.scalars(stmt).all())
-    enriched_published, template_map = _enrich_articles_with_templates(
-        db, published_rows, include_content=include_content
-    )
-
-    grouped: dict[int | None, list[dict[str, Any]]] = {}
-    for art in enriched_published:
-        grouped.setdefault(art["template_id"], []).append(art)
-
-    groups: list[dict[str, Any]] = []
-    for tpl_id, group_articles in grouped.items():
-        tpl = template_map.get(tpl_id) if tpl_id is not None else None
-        good_count = sum(1 for a in group_articles if a.get("self_rating") == SelfRating.GOOD.value)
-        avg_count = sum(
-            1 for a in group_articles if a.get("self_rating") == SelfRating.AVERAGE.value
-        )
-        poor_count = sum(1 for a in group_articles if a.get("self_rating") == SelfRating.POOR.value)
-
-        groups.append(
-            {
-                "template_id": tpl_id,
-                "template_name": tpl.name if tpl else "未绑定模板",
-                "template_category": tpl.category if tpl else None,
-                "template_status": tpl.status if tpl else None,
-                "articles": group_articles,
-                "rating_summary": {
-                    "good": good_count,
-                    "average": avg_count,
-                    "poor": poor_count,
-                },
-            }
-        )
-
-    groups.sort(
-        key=lambda g: (
-            -len(g["articles"]),
-            g["template_id"] if g["template_id"] is not None else 10**9,
-        )
-    )
-    return groups
 
 
 def publish_and_review_article(

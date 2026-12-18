@@ -16,7 +16,7 @@
 | `@member-topics` | 模块 2：`topics`（今日可写清单） | `backend/app/modules/topics/` | `frontend/src/modules/topics/` |
 | `@member-templates` | 模块 3：`templates`（模板库 & 提炼流） | `backend/app/modules/templates/` | `frontend/src/modules/templates/` |
 | `@member-studio` | 模块 4：`studio`（成稿工作台） | `backend/app/modules/studio/` | `frontend/src/modules/studio/` |
-| `@member-articles` | 模块 5：`articles`（稿件与复盘列表） | `backend/app/modules/articles/` | `frontend/src/modules/articles/` |
+| `@member-articles` | 模块 5：`articles`（稿件堆） | `backend/app/modules/articles/` | `frontend/src/modules/articles/` |
 | `@tech-lead` | 共享核心层、CI、文档与发布 | `backend/app/core/`、`app/main.py` | `frontend/src/shared/`、`src/App.tsx` |
 
 > **团队初始化提醒**：仓库建好后，请 `@tech-lead` 第一时间将 [`.github/CODEOWNERS`](./.github/CODEOWNERS) 中的占位用户名替换为 5 位成员及 Tech Lead 的真实 GitHub Handle。

@@ -28,7 +28,7 @@ interface NavItem {
 const PRIMARY_NAV_ITEMS: NavItem[] = [
   { label: '今日选题', to: '/topics', icon: Compass },
   { label: '写作工作台', to: '/studio', icon: PenTool },
-  { label: '稿件与复盘', to: '/articles', icon: FileCheck2 },
+  { label: '稿件堆', to: '/articles', icon: FileCheck2 },
 ];
 
 const ASSET_NAV_ITEMS: NavItem[] = [

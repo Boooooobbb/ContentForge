@@ -486,14 +486,12 @@ def test_module4_studio_and_module5_articles_closed_loop(client: TestClient) -> 
     assert detail["id"] == article_id
     assert detail["topic_title"]
 
-    # Weekly review grouped by template (ensuring /weekly-review does NOT clash with /{article_id})
-    weekly = _assert_ok(client.get("/api/v1/articles/weekly-review"))
-    assert isinstance(weekly, list)
-    matching_groups = [g for g in weekly if g["template_id"] == tpl_id]
-    assert len(matching_groups) == 1
-    assert matching_groups[0]["template_name"] == "E2E 闭环验证快讯模板"
-    assert matching_groups[0]["rating_summary"]["good"] == 1
-    assert any(a["id"] == article_id for a in matching_groups[0]["articles"])
+    by_template = _assert_ok(client.get(
+        "/api/v1/articles", params={"template_id": tpl_id, "status": "published"},
+    ))
+    item = next(a for a in by_template["items"] if a["id"] == article_id)
+    assert item["template_name"] == "E2E 闭环验证快讯模板"
+    assert item["self_rating"] == "good"
 
     # Clearing self_rating explicitly with null must persist None without losing publish_url
     cleared = _assert_ok(
@@ -532,8 +530,8 @@ def test_delete_only_confirmed_article_and_its_studio_records(client: TestClient
     assert client.delete(path, params=params).status_code == 404
     assert _assert_ok(client.get("/api/v1/topics/1"))["status"] == "drafted"
     assert client.get(f"/api/v1/articles/{sibling['id']}").status_code == 200
-    weekly = _assert_ok(client.get("/api/v1/articles/weekly-review"))
-    assert all(a["id"] != article_id for group in weekly for a in group["articles"])
+    articles = _assert_ok(client.get("/api/v1/articles"))["items"]
+    assert all(a["id"] != article_id for a in articles)
     with contextmanager(app.dependency_overrides[get_db])() as db:
         assert db.get(DraftSnapshot, (article_id, 1)) is None
         assert db.get(FinalSnapshot, article_id) is None

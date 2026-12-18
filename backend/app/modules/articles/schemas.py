@@ -1,4 +1,4 @@
-"""Pydantic schemas for Module 5: Articles (稿件与复盘列表)."""
+"""Pydantic schemas for Module 5: Articles (稿件堆)."""
 
 from __future__ import annotations
 

@@ -122,7 +122,7 @@ export function TemplatesPage() {
     void loadData({ background: Boolean(getCached<TemplatesCache>(TEMPLATES_CACHE_KEY)) });
   }, [loadData]);
 
-  // 跨模块闭环入口 1：来自「稿件与复盘」送回提炼 (?extractFromArticleId=<id>)
+  // 跨模块闭环入口 1：来自「稿件堆」送回提炼 (?extractFromArticleId=<id>)
   const extractFromArticleIdParam = searchParams.get('extractFromArticleId');
   useEffect(() => {
     if (!extractFromArticleIdParam) {
@@ -170,7 +170,7 @@ export function TemplatesPage() {
     };
   }, [extractFromArticleIdParam]);
 
-  // 跨模块闭环入口 2：来自周度复盘聚焦停用 (?focusTemplateId=<id>)
+  // 跨模块闭环入口 2：按链接定位模板 (?focusTemplateId=<id>)
   const focusTemplateIdParam = searchParams.get('focusTemplateId');
   useEffect(() => {
     if (!focusTemplateIdParam) return;
@@ -420,11 +420,11 @@ export function TemplatesPage() {
       />
 
 
-      {/* 来自周度复盘的聚焦定位快捷操作条 */}
+      {/* 模板快捷操作 */}
       {focusedTemplate ? (
         <NoticeBanner
           variant="warning"
-          title={`来自周度复盘定位：模板「${focusedTemplate.name}」`}
+          title={`模板「${focusedTemplate.name}」`}
           onDismiss={handleDismissFocus}
           action={
             <div className="flex flex-wrap items-center gap-1.5">
@@ -446,7 +446,7 @@ export function TemplatesPage() {
             </div>
           }
         >
-          已自动定位该模板卡片。若周度复盘表现偏弱，可直接点击右侧「立即停用」，或进入编辑调优结构。
+          可以编辑或停用当前模板。
         </NoticeBanner>
       ) : null}
 
@@ -568,7 +568,7 @@ export function TemplatesPage() {
                           aria-label="取消高亮聚焦"
                           className="shrink-0 rounded-full border border-[#d1d1cd] bg-[#f4f1ea] px-2.5 py-0.5 text-[11px] text-[#27251e] hover:bg-[#e5e3de]"
                         >
-                          复盘定位 ×
+                          取消定位 ×
                         </button>
                       ) : null}
                     </div>

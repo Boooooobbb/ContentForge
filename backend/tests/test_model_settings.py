@@ -205,10 +205,11 @@ def test_provider_requests(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     assert len(calls) == 3
 
 
-def test_weekly_review_remains(client: TestClient):
+def test_weekly_features_removed(client: TestClient):
     assert "/api/v1/articles/weekly-target" not in app.openapi()["paths"]
     assert "weekly_target" not in client.get("/api/v1/articles").json()["data"]["meta"]
-    assert client.get("/api/v1/articles/weekly-review").is_success
+    assert "/api/v1/articles/weekly-review" not in app.openapi()["paths"]
+    assert client.get("/api/v1/articles/weekly-review").status_code == 404
 
 
 def test_tests_before_saving_and_article_asset(client: TestClient, monkeypatch: pytest.MonkeyPatch):

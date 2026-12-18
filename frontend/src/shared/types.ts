@@ -431,19 +431,6 @@ export interface StudioGeneratedImage {
   created_at: string;
 }
 
-export interface WeeklyReviewGroup {
-  template_id: number | null;
-  template_name: string;
-  template_category: TemplateCategory | null;
-  template_status: TemplateStatus | null;
-  articles: Article[];
-  rating_summary: {
-    good: number;
-    average: number;
-    poor: number;
-  };
-}
-
 export const TEMPLATE_CATEGORY_LABELS: Record<TemplateCategory, string> = {
   quick_comment: '快讯速评',
   deep_dive: '深度拆解',

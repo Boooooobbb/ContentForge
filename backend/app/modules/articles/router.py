@@ -1,4 +1,4 @@
-"""FastAPI router for Module 5: Articles (稿件与复盘列表)."""
+"""FastAPI router for Module 5: Articles (稿件堆)."""
 
 from __future__ import annotations
 
@@ -39,15 +39,6 @@ def list_articles(
     )
 
 
-@router.get("/weekly-review")
-def get_weekly_review(
-    db: DbSession,
-    include_content: Annotated[bool, Query()] = True,
-) -> dict[str, Any]:
-    """Lightweight weekly review grouped by template (must precede /{article_id})."""
-    return ok(service.get_weekly_review(db, include_content=include_content))
-
-
 @router.post("/writing-memory/{template_id}")
 def writing_summary(template_id: int, payload: WritingOptions, db: DbSession) -> dict[str, Any]:
     template = db.get(Template, template_id)
@@ -64,7 +55,7 @@ def inspect_final(article_id: int, db: DbSession) -> dict[str, Any]:
     return ok(writing_memory.inspect_final(db, article))
 
 
-@router.get("/{article_id}")
+@router.get("/{article_id:int}")
 def get_article(
     article_id: int,
     db: DbSession,
@@ -73,7 +64,7 @@ def get_article(
     return ok(service.get_article(db, article_id))
 
 
-@router.delete("/{article_id}")
+@router.delete("/{article_id:int}")
 def delete_article(
     article_id: int,
     db: DbSession,

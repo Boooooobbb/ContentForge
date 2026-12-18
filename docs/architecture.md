@@ -27,10 +27,9 @@ flowchart TD
         ML --> S5
         S5 --> S6["6. 人工精修 (20-30 分钟)<br/>左右对照核验 -> 一键复制公众号 / 导出 Markdown"]
         S6 --> S7["7. 外部发布 -> 标「已发」<br/>回填发布链接 + 效果自评 + 一句复盘"]
-        S7 --> S8["8. 周度轻量复盘 (按模板分组)"]
+        S7 --> S8["8. 从稿件堆选择已发布文章"]
     end
 
-    S8 -->|"表现差模板去停用"| T4
     S8 -->|"高赞爆文送回提炼"| T1
 ```
 
@@ -39,7 +38,7 @@ flowchart TD
 1. **成稿硬约束**：「**模板负责结构，素材负责事实，严禁纯编**」。正文必须标注 `[1]`、`[2]` 等素材来源编号，点击可定位左侧原始素材核验事实与原文链接。
 2. **模板骨皮分离**：提炼爆款结构时必须剥离原文章的具体事件/人名/产品（去内容化），人工校准时删掉原博主口癖并绑定本 IP 语气风格与禁用词；**成稿工作台仅展示 `active`（启用）状态模板**。
 3. **非 RSS 兜底与插队旁路**：不做脆弱的公众号自动爬虫，支持在「信息源管理」手动录入素材（仅入库或直达写稿），以及在「今日可写清单」跳过采集聚类直接手动新建选题。
-4. **轻量闭环、拒绝过度设计**：模块 5 对齐 **W8 ≥ 5 篇** 周更发布进度，**严格不做复杂数据看板/重型图表 BI**，仅保留发布进度提示、真实发布链接留存与按模板分组的轻量周复盘。
+4. 稿件堆支持按状态和模板筛选稿件，保留单篇稿件的发布链接、自评与备注。
 
 ---
 
@@ -385,14 +384,11 @@ erDiagram
 | `PUT` | `/api/v1/studio/articles/{article_id}` | `{ title?, outline?, content_markdown?, status?, personal_viewpoint? }` | 保存人工精修内容及状态推进（`draft -> in_review -> ready -> published`） | `Article` |
 | `POST` | `/api/v1/studio/articles/{article_id}/export-wechat` | 无 | 将 `content_markdown` 转换为保留基础排版的内联样式公众号 HTML 与纯文本，配合前端 `ClipboardItem` 一键复制 | `{ html, plain_text, title }` |
 
-### 5.5 模块 5：稿件与复盘列表（`/api/v1/articles`）
-
-> **路由注册顺序注意**：FastAPI Router 中 `/weekly-review` 必须声明在 `/{article_id}` 之前，避免路径参数匹配冲突。
+### 5.5 模块 5：稿件堆（`/api/v1/articles`）
 
 | Method | Path | 请求参数 / Body | 行为与核心规则 | 返回 `data` |
 | --- | --- | --- | --- | --- |
 | `GET` | `/api/v1/articles` | Query: `status?`, `template_id?` | 返回附带 `topic_title`、`template_name`、`template_category` 的稿件列表，以及稿件统计 | `{ items: Article[], meta: { total, published_count } }` |
-| `GET` | `/api/v1/articles/weekly-review` | 无 | 轻量周度复盘：按所用模板分组展示已发稿件及 `good / average / poor` 计数汇总，不做复杂报表 | `WeeklyReviewGroup[]` |
 | `GET` | `/api/v1/articles/{article_id}` | 无 | 单篇稿件完整详情（供模块 3 爆款反哺提炼拉取原文使用） | `Article` |
 | `PATCH` | `/api/v1/articles/{article_id}/publish` | `{ status?, publish_url?, self_rating?, review_note? }` | 发布回填与轻量复盘：当状态切为 `published` 时强制校验 `publish_url` 非空（或已有值），落库发布链接、自评标签与一句复盘备注 | `Article` |
 
@@ -407,8 +403,8 @@ erDiagram
 | 根路径访问 | `/` -> `/topics` | 自动重定向至「今日可写清单」（每天打开中台的第一屏） |
 | 模块 1「手动录入素材 -> 入库并直接去写稿」<br/>模块 2「去写稿」 / 「手动新建选题直达」 | `/studio?topicId=<id>` | 模块 4 调用 `GET /api/v1/studio/context?topic_id=<id>`，自动带入该话题、关联原始素材及 AI 推荐的启用模板 |
 | 模块 5 列表行操作「去工作台编辑」 | `/studio?articleId=<id>` | 模块 4 调用 `GET /api/v1/studio/context?article_id=<id>`，加载历史稿件正文、标题选项、溯源素材进入精修或微循环 |
-| 模块 5 列表 / 周复盘「送回模板库提炼」 | `/templates?extractFromArticleId=<id>` | 模块 3 拉取 `GET /api/v1/articles/<id>`，自动打开「从爆款图文提炼」4 步引导弹窗并将该稿件正文预填为样本 #1，保留 `source_article_id` |
-| 模块 5 周复盘「表现差？去模板库停用」 | `/templates?focusTemplateId=<id>` | 模块 3 高亮定位目标模板卡片并展开快捷启停操作，方便一键切为 `disabled`（停用） |
+| 稿件堆「送回模板库提炼」 | `/templates?extractFromArticleId=<id>` | 模块 3 拉取 `GET /api/v1/articles/<id>`，自动打开「从爆款图文提炼」4 步引导弹窗并将该稿件正文预填为样本 #1，保留 `source_article_id` |
+| 模板定位链接 | `/templates?focusTemplateId=<id>` | 模块 3 高亮定位目标模板卡片并展开快捷启停操作，方便一键切为 `disabled`（停用） |
 
 ---
 

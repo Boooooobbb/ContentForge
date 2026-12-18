@@ -105,6 +105,6 @@ team.include_router(
 team.include_router(
     articles_router,
     prefix="/api/v1/articles",
-    tags=["Module 5: Articles 稿件与复盘"],
+    tags=["Module 5: Articles 稿件堆"],
 )
 app.include_router(team)

@@ -316,9 +316,6 @@ export function PublishBackfillModal({
               );
             })}
           </div>
-          <p className="text-[12px] font-normal text-[#92918b]">
-            评为「好」的稿件可一键送回模板库提炼结构；多次「差」可在周复盘里去停用该模板。
-          </p>
         </div>
 
         {/* One-line review note */}

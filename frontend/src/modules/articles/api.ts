@@ -6,7 +6,6 @@ import type {
   ArticleStatus,
   SelfRating,
   Template,
-  WeeklyReviewGroup,
 } from '@/shared/types';
 
 export interface ArticleFilterParams {
@@ -59,11 +58,6 @@ export async function fetchTemplatesForFilter(): Promise<{
   data: Template[];
 }> {
   return requestData<Template[]>('/templates');
-}
-
-export async function fetchWeeklyReview(): Promise<{ data: WeeklyReviewGroup[] }> {
-  return requestData<WeeklyReviewGroup[]>(
-    '/articles/weekly-review?include_content=false');
 }
 
 export async function backfillArticlePublish(

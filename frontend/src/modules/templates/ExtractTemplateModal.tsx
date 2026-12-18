@@ -437,7 +437,7 @@ export function ExtractTemplateModal({
               <div className="space-y-2 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[12px] font-medium text-[#016a71]">
-                    已承接「稿件与复盘」高赞文章回流
+                    已从「稿件堆」导入文章
                   </span>
                   <Badge variant="slate">{prefillArticle.content_markdown.length} 字</Badge>
                 </div>

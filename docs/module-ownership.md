@@ -13,7 +13,7 @@
 | 2 | `topics` | 今日可写清单（整理层 · 默认首屏） | `@member-topics` | `/topics` | `/api/v1/topics` | `backend/app/modules/topics/` | `frontend/src/modules/topics/` |
 | 3 | `templates` | 模板库（结构资产层 · 含爆款提炼流） | `@member-templates` | `/templates` | `/api/v1/templates` | `backend/app/modules/templates/` | `frontend/src/modules/templates/` |
 | 4 | `studio` | 成稿工作台（成稿层 · 最核心体验区） | `@member-studio` | `/studio` | `/api/v1/studio` | `backend/app/modules/studio/` | `frontend/src/modules/studio/` |
-| 5 | `articles` | 稿件与复盘列表（闭环层 · 流程 7–8 步） | `@member-articles` | `/articles` | `/api/v1/articles` | `backend/app/modules/articles/` | `frontend/src/modules/articles/` |
+| 5 | `articles` | 稿件堆（闭环层 · 流程 7–8 步） | `@member-articles` | `/articles` | `/api/v1/articles` | `backend/app/modules/articles/` | `frontend/src/modules/articles/` |
 
 ---
 
@@ -112,7 +112,7 @@
 - **跨模块输入 / 输出契约**：
   - **上游流入（Deep Links）**：
     - 接收 `/templates?extractFromArticleId=<id>`（来自模块 5）：拉取 `GET /api/v1/articles/<id>` 自动预填样本 #1 并打开「从爆款图文提炼」引导流。
-    - 接收 `/templates?focusTemplateId=<id>`（来自模块 5 周复盘）：高亮定位对应模板卡片并便于一键切为 `disabled`（停用）。
+    - 接收 `/templates?focusTemplateId=<id>`：高亮定位对应模板卡片并便于一键切为 `disabled`（停用）。
   - **数据表读写**：主导读写 `templates`；试写验证时只读查询 `topic_briefings`、`topic_material_links`、`materials`。
   - **向下游输出**：向模块 2 提供推荐模板，向模块 4 提供 `status == "active"` 的可用结构骨架与风格约束。
 - **MVP 验收清单**：
@@ -143,7 +143,7 @@
     - 接收 `/studio?topicId=<id>`（来自模块 1、2）：自动载入该话题、关联原始素材及推荐的启用模板。
     - 接收 `/studio?articleId=<id>`（来自模块 5）：加载指定稿件进入二次精修或微循环重新生成。
   - **数据表读写**：只读 `materials`、`templates`（仅允许选用 `active` 模板）；写入 `articles` 并在初稿生成后更新对应 `topic_briefings.status = "drafted"`。
-  - **向下游输出**：产出的 `articles` 记录由模块 5 承接进行状态追踪、发布回填与周度复盘。
+  - **向下游输出**：产出的 `articles` 记录由模块 5 承接进行状态追踪、发布回填与单篇自评。
 - **MVP 验收清单**：
   - [ ] 生成前配置区：支持确认/切换话题、手动勾选增删参考素材、下拉选择模板（**严格仅展示 `active` 启用模板**且默认带入简报推荐模板）、可选填写「一句话个人观点 / 切入角度」。
   - [ ] 一键生成初稿严格遵循「模板负责结构，素材负责事实，严禁纯编」，输出：3 版备选标题（可点击切换主标题）、可折叠结构大纲、带 `[1]`/`[2]` 标注的正文初稿、可引用素材/来源链接清单。
@@ -153,31 +153,29 @@
 
 ---
 
-### 模块 5：`articles` — 稿件与复盘列表（闭环层 · 承接流程 7–8 步）
+### 模块 5：`articles` — 稿件堆（闭环层 · 承接流程 7–8 步）
 
 - **负责人**：`@member-articles`
 - **后端专属文件**：
   - `backend/app/modules/articles/__init__.py`
   - `backend/app/modules/articles/schemas.py`
   - `backend/app/modules/articles/service.py`
-  - `backend/app/modules/articles/router.py`（导出 `router = APIRouter()`；注意 `/weekly-review` 必须在 `/{article_id}` 之前声明）
+  - `backend/app/modules/articles/router.py`（导出 `router = APIRouter()`）
 - **前端专属文件**：
   - `frontend/src/modules/articles/index.tsx`（必须具名导出 `ArticlesPage`）
   - `frontend/src/modules/articles/api.ts`（及本模块私有子组件）
 - **共享只读依赖**：
   - 后端：`get_db`、`ok`、`Article`、`TopicBriefing`、`Template`、`ArticleStatus`、`SelfRating`
-  - 前端：`Article`、`ArticleStatus`、`ArticleListResult`、`SelfRating`、`WeeklyReviewGroup`、`TEMPLATE_CATEGORY_LABELS`、`TEMPLATE_STATUS_LABELS`、`ARTICLE_STATUS_LABELS`、`SELF_RATING_LABELS`、`apiRequest`、`requestData`、共享 UI 组件
+  - 前端：`Article`、`ArticleStatus`、`ArticleListResult`、`SelfRating`、`TEMPLATE_CATEGORY_LABELS`、`TEMPLATE_STATUS_LABELS`、`ARTICLE_STATUS_LABELS`、`SELF_RATING_LABELS`、`apiRequest`、`requestData`、共享 UI 组件
 - **跨模块输入 / 输出契约**：
   - **上游输入**：读取模块 4 产出的 `articles` 并关联 `topic_briefings`、`templates` 展示完整上下文。
   - **数据表写入**：仅更新 `articles` 的发布与复盘字段（`status`、`publish_url`、`self_rating`、`review_note`）。
   - **向下游回流（Deep Links）**：
     - 「去工作台编辑」 -> `/studio?articleId=<id>`（回流模块 4）
     - 「送回模板库提炼」 -> `/templates?extractFromArticleId=<id>`（回流模块 3 爆款提炼流）
-    - 周复盘「表现差？去模板库停用」 -> `/templates?focusTemplateId=<template_id>`（回流模块 3 淘汰差模板）
 - **MVP 验收清单**：
   - [ ] 稿件进度列表支持按状态（全部/草稿/待审/可发/已发）与按所用模板筛选，完整展示：稿件标题、关联话题、所用模板、当前状态、可点击发布链接、效果自评标签（好/一般/差）、一句复盘备注、更新时间。
   - [ ] 发布回填弹窗（`PATCH /api/v1/articles/{id}/publish`）：状态切为 `published` 时强制校验回填公众号正式发布链接，支持勾选自评与填写一句复盘备注。
-  - [ ] 周度轻量复盘 Tab（`GET /api/v1/articles/weekly-review`）：按所用模板分组展示已发稿件与好/一般/差计数，清晰提供「表现差？去模板库停用」和「送回提炼爆款结构」两个闭环跳转入口。
 
 ---
 
@@ -189,4 +187,4 @@
 2. **选题筛选（模块 2）**：回到 `/topics` 点击「AI 聚类生成今日清单」 -> 对两条简报做合并或微调 -> 点击「去写稿」带入 `/studio?topicId=...`。
 3. **模板沉淀（模块 3）**：在 `/templates` 走完「从爆款图文提炼」4 步流（拆解 -> 骨皮分离校准 -> 存为草稿待验证 -> 选历史话题试写验证 -> 启用）。
 4. **成稿与溯源（模块 4）**：在 `/studio` 勾选素材 + 选刚启用的模板 + 填一句观点 -> 一键生成初稿 -> 点击 `[1]` 引用标记核验左侧原文 -> 试一次微循环重新生成 -> 一键复制公众号 & 导出 Markdown -> 状态切为 `可发`。
-5. **发布闭环与反哺（模块 5 -> 模块 3）**：在 `/articles` 标记稿件为 `已发` 并回填公众号链接 + 自评「好」+ 复盘备注 -> 切到「周度轻量复盘」Tab -> 分别点击「送回提炼爆款结构」与「表现差？去模板库停用」，确认两个深度链接在 `/templates` 正常回填与聚焦。
+5. 在稿件堆回填发布链接、自评和备注。选择「送回提炼模板」，确认模板页已导入该稿件。
