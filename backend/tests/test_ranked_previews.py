@@ -44,9 +44,9 @@ def test_ranking_warms_only_top_four_and_editor_reuses_images(client, monkeypatc
             rank = int(path.split("?")[0].rsplit("/", 1)[1])
             return (f"事件：事件{rank}\n1 篇报道 · 1 个信源\n报道时间线\n"
                     f"1. 12-15 12:00 · 媒体 · [原文](https://aihot.news/items/r{rank})")
-        if path == "/items/r4":
+        if path == "/items/r4" or (path == "/items/r3" and calls.count(path) == 1):
             raise HTTPException(502, "one failed report")
-        return '<meta name="description" content="报道摘要">' + "".join(
+        return '<meta property="og:description" content="报道摘要">' + "".join(
             f'<img src="/api/img-proxy?u=https://cdn.example.org/{i}.png" alt="截图">'
             for i in range(8)
         )
@@ -54,12 +54,20 @@ def test_ranking_warms_only_top_four_and_editor_reuses_images(client, monkeypatc
     async def download(client, url, limit):
         photos.append(url)
         i = int(url.rsplit("/", 1)[1].split(".")[0])
-        if i == 7:
+        if i in (6, 7):
             return b"invalid"
         out = BytesIO()
         Image.new("RGB", (600, 400), (i * 30, 0, 0)).save(out, format="PNG")
         return out.getvalue()
 
+    async def original(url):
+        if not url.endswith("6.png"):
+            return None
+        out = BytesIO()
+        Image.new("RGB", (600, 400), "blue").save(out, format="PNG")
+        return "image/png", out.getvalue()
+
+    monkeypatch.setattr(report_cache, "fetch_image", original)
     monkeypatch.setattr(service, "_fetch_feed_items", feed)
     monkeypatch.setattr(service.state_store, "record_source_fetch_result", lambda **kw: None)
     monkeypatch.setattr(stories, "_read", read)
@@ -69,7 +77,8 @@ def test_ranking_warms_only_top_four_and_editor_reuses_images(client, monkeypatc
     assert result.status_code == 200
     topics = result.json()["data"]
     assert len(topics) == 4
-    assert len(calls) == 8 and "/items/r5" not in calls
+    assert len(calls) == 10 and "/items/r5" not in calls
+    assert calls.count("/items/r3") == calls.count("/items/r4") == 2
     assert len(photos) == len(set(photos)) == 8
     clear_workers()
 
@@ -98,7 +107,7 @@ def test_ranking_warms_only_top_four_and_editor_reuses_images(client, monkeypatc
         mid = preview["material_id"]
         counts = client.get(f"/api/v1/studio/events/{mid}/image-candidates").json()["data"]
         assert counts["image_count"] == 7 and counts["skipped_images"] == 1
-    assert len(calls) == 8
+    assert len(calls) == 10
     # Re-sync via the source endpoint even if the ranking consists entirely of duplicates.
     assert client.post(f"/api/v1/sources/{source_id}/fetch").is_success
     assert len(photos) == 9 and photos[-1].endswith("7.png")

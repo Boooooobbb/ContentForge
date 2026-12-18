@@ -11,7 +11,7 @@ from io import BytesIO
 from typing import Annotated, Any
 
 import httpx
-from fastapi import BackgroundTasks, Depends
+from fastapi import BackgroundTasks, Depends, HTTPException
 from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.database import get_db
 from app.core.models import RuntimeKV, utcnow
+from app.modules.studio.article_assets import fetch_image
 from app.modules.studio.report_images import read_preview
 
 log = logging.getLogger(__name__)
@@ -124,15 +125,28 @@ async def warm_ranked(bind: Engine, material_ids: list[int]) -> None:
         async with writes:
             await run_in_threadpool(_store, bind, key, value, started)
 
+    async def retry(load):
+        try:
+            return await load()
+        except HTTPException as exc:
+            if exc.status_code != 502:
+                raise
+            await asyncio.sleep(0.5)
+            return await load()
+
     async def thumbnail(img: dict) -> None:
         try:
             started = utcnow()
             async with downloads:
                 data = await read_preview(client, img["thumbnail"], 5_000_000)
-                if not data:
-                    return
                 async with decoders:
-                    webp = await run_in_threadpool(_compress, data)
+                    webp = await run_in_threadpool(_compress, data) if data else None
+                if not webp:
+                    # Same validated, size-limited HTTPS fetch used by article archival.
+                    original = await fetch_image(img["url"])
+                    if original:
+                        async with decoders:
+                            webp = await run_in_threadpool(_compress, original[1])
             if not webp:
                 return
             await save(_THUMB + digest(img["url"]), {"webp": webp}, started)
@@ -143,7 +157,7 @@ async def warm_ranked(bind: Engine, material_ids: list[int]) -> None:
         try:
             async with reports:
                 started = utcnow()
-                detail = await stories.brief(key)
+                detail = await retry(lambda: stories.brief(key))
             # The signed proxy URLs remain intact for original-resolution drafting and archival.
             await save(_BRIEF + key, detail, started)
             images = {digest(img["url"]): img for img in detail["images"]}
@@ -161,7 +175,7 @@ async def warm_ranked(bind: Engine, material_ids: list[int]) -> None:
     async def warm_event(mid: int) -> None:
         try:
             with Session(bind) as db:
-                event = await stories.story(db, mid, refresh=True, cache_response=True)
+                event = await retry(lambda: stories.story(db, mid, refresh=True, cache_response=True))
             for row in event["reports"]:
                 if row["key"] not in seen:
                     seen.add(row["key"])

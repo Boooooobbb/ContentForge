@@ -96,7 +96,7 @@ async def _read(path: str) -> str:
     try:
         _, _, body, _ = await _safe_http_get(
             _BASE + path,
-            accept="text/markdown,text/html,*/*",
+            accept="text/html" if path.startswith("/items/") else "text/markdown,text/html,*/*",
             user_agent="aihot-skill/2.0.0 (+https://aihot.news/aihot-skill/)",
             shared_client=_clients.get(asyncio.get_running_loop()),
         )
@@ -276,8 +276,10 @@ class _ItemParser(HTMLParser):
                 src = values["src"] or ""
                 thumbnail = _BASE + src if src.startswith("/") else src
                 self.images.setdefault(url, ((values.get("alt") or "").strip()[:180], thumbnail))
-        if tag == "meta" and values.get("name") == "description":
-            self.summary = (values.get("content") or "").strip()
+        if tag == "meta":
+            name = values.get("name") or values.get("property")
+            if name == "description" or (not self.summary and name in {"og:description", "twitter:description"}):
+                self.summary = (values.get("content") or "").strip() or self.summary
         if tag == "a":
             self.anchor = values.get("href") or ""
 
