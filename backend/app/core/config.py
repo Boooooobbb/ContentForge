@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS: float = 120.0
     IMAGE_TIMEOUT_SECONDS: float = 90.0
     CRON_SECRET: str = ""
+    TEAM_USERNAME: str = ""
     TEAM_PASSWORD_HASH: SecretStr = SecretStr("")
     CORS_ORIGINS: Annotated[list[str], NoDecode] = [
         "http://localhost:3000",

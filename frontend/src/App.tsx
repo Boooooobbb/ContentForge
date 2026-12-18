@@ -1,6 +1,7 @@
 import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '@/shared/layout/AppShell';
+import { TeamLogin } from '@/shared/layout/TeamLogin';
 import {
   loadArticlesPage,
   loadSourcesPage,
@@ -36,20 +37,28 @@ function RouteLoadingFallback() {
 export function App() {
   return (
     <BrowserRouter>
-      <AppShell>
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <Routes>
-            <Route path="/" element={<Navigate to="/topics" replace />} />
-            <Route path="/sources" element={<SourcesPage />} />
-            <Route path="/topics" element={<TopicsPage />} />
-            <Route path="/templates" element={<TemplatesPage />} />
-            <Route path="/studio" element={<StudioPage />} />
-            <Route path="/articles" element={<ArticlesPage />} />
-            <Route path="*" element={<Navigate to="/topics" replace />} />
-          </Routes>
-        </Suspense>
-      </AppShell>
+      <TeamLogin>
+        <Workspace />
+      </TeamLogin>
     </BrowserRouter>
+  );
+}
+
+function Workspace() {
+  return (
+    <AppShell>
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <Routes>
+          <Route path="/" element={<Navigate to="/topics" replace />} />
+          <Route path="/sources" element={<SourcesPage />} />
+          <Route path="/topics" element={<TopicsPage />} />
+          <Route path="/templates" element={<TemplatesPage />} />
+          <Route path="/studio" element={<StudioPage />} />
+          <Route path="/articles" element={<ArticlesPage />} />
+          <Route path="*" element={<Navigate to="/topics" replace />} />
+        </Routes>
+      </Suspense>
+    </AppShell>
   );
 }
 

@@ -1,4 +1,4 @@
-"""One team password, independently revocable browser sessions."""
+"""One team account, independently revocable browser sessions."""
 
 import hashlib
 import hmac
@@ -34,13 +34,16 @@ def password_hash(password: str, salt: str | None = None) -> str:
 
 
 def _secret() -> str:
+    if not settings.TEAM_USERNAME.strip():
+        return ""
     value = settings.TEAM_PASSWORD_HASH.get_secret_value().strip()
     return value if re.fullmatch(r"[0-9a-f]{32}:[0-9a-f]{64}", value) else ""
 
 
 def _session_key(token: str) -> str:
-    # Changing the password also invalidates every previous browser session.
-    return "team:session:" + hashlib.sha256((_secret() + ":" + token).encode()).hexdigest()
+    # Renaming the account or rotating the password revokes all previous sessions.
+    material = f"{settings.TEAM_USERNAME.strip()}:{_secret()}:{token}"
+    return "team:session:" + hashlib.sha256(material.encode()).hexdigest()
 
 
 def _authenticated(request: Request, db: Session) -> bool:
@@ -103,10 +106,10 @@ def session(request: Request, response: Response, db: Db) -> dict:
     return ok({"authenticated": _authenticated(request, db), "configured": bool(_secret())})
 
 
-def _login(db: Session, password: str, host: str) -> str:
+def _login(db: Session, username: str, password: str, host: str) -> str:
     secret = _secret()
     if not secret:
-        raise HTTPException(503, "请联系管理员配置团队密码。")
+        raise HTTPException(503, "请联系管理员配置登录账号。")
     # Serialize attempts per address across serverless workers before hashing.
     key = "team:attempt:" + hashlib.sha256(host.encode()).hexdigest()
     if db.get_bind().dialect.name == "postgresql":
@@ -120,10 +123,12 @@ def _login(db: Session, password: str, host: str) -> str:
         state = {"until": (now + WINDOW).timestamp(), "count": 0}
     if state["count"] >= 8:
         raise HTTPException(429, "尝试次数过多，请在 10 分钟后重试。")
-    if not hmac.compare_digest(password_hash(password, secret.split(":")[0]), secret):
+    valid_user = hmac.compare_digest(username.encode(), settings.TEAM_USERNAME.strip().encode())
+    valid_password = hmac.compare_digest(password_hash(password, secret.split(":")[0]), secret)
+    if not valid_user or not valid_password:
         db.merge(RuntimeKV(key=key, value={**state, "count": state["count"] + 1}))
         db.commit()
-        raise HTTPException(401, "团队密码不正确。")
+        raise HTTPException(401, "账号或密码不正确。")
     if attempts:
         db.delete(attempts)
     token = secrets.token_urlsafe(32)
@@ -141,13 +146,16 @@ async def login(request: Request, response: Response, db: Db) -> dict:
         data = await request.json()
     except ValueError as exc:
         raise HTTPException(400, "无效请求。") from exc
+    username = data.get("username") if isinstance(data, dict) else None
     password = data.get("password") if isinstance(data, dict) else None
+    if not isinstance(username, str) or not 1 <= len(username.strip()) <= 128 or not username.isprintable():
+        raise HTTPException(400, "请输入有效的账号。")
     if not isinstance(password, str) or not 1 <= len(password) <= 256 or not password.isprintable():
-        raise HTTPException(400, "请输入有效的团队密码。")
+        raise HTTPException(400, "请输入有效的密码。")
     host = request.client.host if request.client else "unknown"
     if os.getenv("VERCEL"):
         host = request.headers.get("x-real-ip", host)
-    token = await run_in_threadpool(_login, db, password, host)
+    token = await run_in_threadpool(_login, db, username.strip(), password, host)
     response.headers["Cache-Control"] = "private, no-store"
     response.set_cookie(
         COOKIE, token, max_age=int(SESSION_AGE.total_seconds()), path="/api/v1",

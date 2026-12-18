@@ -1,10 +1,17 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff, Feather, Loader2 } from 'lucide-react';
 import { apiRequest } from '@/shared/api';
 
 type Session = { authenticated: boolean; configured: boolean };
 
 export function TeamLogin({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const onLogin = location.pathname === '/login';
+  const from = location.state?.from;
+  const destination = from && ['/topics', '/articles', '/templates', '/studio', '/sources'].includes(from.pathname)
+    ? from : { pathname: '/topics' };
+  const latest = useRef(0);
   const [state, setState] = useState<'checking' | 'login' | 'ready' | 'expired' | 'offline' | 'missing'>('checking');
   const [visible, setVisible] = useState(false);
   const [pending, setPending] = useState(false);
@@ -12,12 +19,11 @@ export function TeamLogin({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    let latest = 0;
     const check = () => {
-      const id = ++latest;
+      const id = ++latest.current;
       void apiRequest<Session>('/auth/session', { signal: ctrl.signal, cache: 'no-store' })
         .then(({ authenticated, configured }) => {
-          if (ctrl.signal.aborted || id !== latest) return;
+          if (ctrl.signal.aborted || id !== latest.current) return;
           setState(previous => {
             if (!configured) return 'missing';
             if (authenticated) return 'ready';
@@ -28,7 +34,7 @@ export function TeamLogin({ children }: { children: ReactNode }) {
     };
     check();
     const expire = () => {
-      latest++;
+      latest.current++;
       setState('expired');
     };
     const resume = (event: PageTransitionEvent) => { if (event.persisted) check(); };
@@ -48,11 +54,14 @@ export function TeamLogin({ children }: { children: ReactNode }) {
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const password = new FormData(event.currentTarget).get('password');
+    const form = new FormData(event.currentTarget);
+    const username = String(form.get('username') ?? '').trim();
+    const password = form.get('password');
     setPending(true);
     setError('');
     try {
-      await apiRequest('/auth/login', { method: 'POST', body: JSON.stringify({ password }) });
+      await apiRequest('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+      latest.current++;
       setVisible(false);
       setState('ready');
     } catch (err) {
@@ -63,9 +72,19 @@ export function TeamLogin({ children }: { children: ReactNode }) {
   }
 
   const ready = state === 'ready';
+  const redirectToLogin = !onLogin && !ready && state !== 'checking' && state !== 'offline';
   return (
     <>
-      {(ready || state === 'expired') && <div hidden={!ready} inert={!ready}>{children}</div>}
+      {redirectToLogin && <Navigate to="/login" replace state={{ from: location }} />}
+      {ready && onLogin && <Navigate to={destination} state={destination.state} replace />}
+      {(ready || state === 'expired') && (
+        <div hidden={!ready} inert={!ready}>
+          {/* Keep the current editor mounted if the session expires mid-draft. */}
+          <Routes location={onLogin ? destination : location}>
+            <Route path="*" element={children} />
+          </Routes>
+        </div>
+      )}
       {!ready && (
         <main className="fixed inset-0 z-[9999] flex min-h-dvh overflow-y-auto bg-[#faf8f5] px-6 py-12">
           <section className="m-auto w-full max-w-[340px]">
@@ -78,15 +97,22 @@ export function TeamLogin({ children }: { children: ReactNode }) {
             {state === 'checking' ? <Loader2 aria-label="正在连接" className="animate-spin text-[#016a71]" /> :
               state === 'offline' || state === 'missing' ? (
                 <div role="alert" className="space-y-4 text-sm">
-                  <p>{state === 'missing' ? '请联系管理员设置团队密码。' : '暂时无法连接工作台。'}</p>
+                  <p>{state === 'missing' ? '请联系管理员配置登录账号。' : '暂时无法连接工作台。'}</p>
                   <button className="text-[#016a71]" onClick={() => window.location.reload()}>重新连接</button>
                 </div>
               ) : (
                 <form onSubmit={login}>
                   <h1 className="mb-7 text-2xl font-medium">{state === 'expired' ? '请重新登录' : '登录写作工作台'}</h1>
-                  <label className="text-sm text-[#57554f]" htmlFor="team-password">团队密码</label>
+                  <label className="text-sm text-[#57554f]" htmlFor="team-username">账号</label>
+                  <div className="cf-hero-glow mb-4 mt-2 flex h-12 items-center rounded-xl border border-[#d1d1cd] bg-white">
+                    <input autoFocus required id="team-username" type="text" name="username"
+                      autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={128}
+                      className="h-full w-full bg-transparent px-4 outline-none"
+                      onChange={() => setError('')} aria-invalid={!!error} />
+                  </div>
+                  <label className="text-sm text-[#57554f]" htmlFor="team-password">密码</label>
                   <div className="cf-hero-glow mt-2 flex h-12 items-center rounded-xl border border-[#d1d1cd] bg-white">
-                    <input autoFocus required id="team-password" type={visible ? 'text' : 'password'}
+                    <input required id="team-password" type={visible ? 'text' : 'password'}
                       name="password" autoComplete="current-password" maxLength={256}
                       className="h-full min-w-0 flex-1 bg-transparent pl-4 outline-none"
                       onChange={() => setError('')} aria-invalid={!!error} />

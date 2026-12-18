@@ -83,6 +83,7 @@ def isolated_services(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.modules.templates import service as templates
 
     monkeypatch.setattr(settings, "OPENAI_NEXT_API_KEY", SecretStr(""))
+    monkeypatch.setattr(settings, "TEAM_USERNAME", "TeamEditor")
     monkeypatch.setattr(settings, "TEAM_PASSWORD_HASH", SecretStr(TEST_VERIFIER))
     for module in (studio, templates):
         monkeypatch.setattr(module, "get_llm_client", MockLLMClient)

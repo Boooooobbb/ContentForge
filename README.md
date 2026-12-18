@@ -179,7 +179,7 @@ Copy-Item .env.example .env
 cd backend
 uv sync
 uv run python -m app.core.team_auth
-# 首次运行时，将生成的 TEAM_PASSWORD_HASH 一行写入根目录 .env
+# 首次运行时，在根目录 .env 中填写 TEAM_USERNAME 和生成的 TEAM_PASSWORD_HASH
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
@@ -205,7 +205,7 @@ npm install
 npm run dev
 ```
 
-浏览器访问 `http://localhost:3000`，用团队密码登录。每个浏览器独立保持登录 7 天，侧栏底部可退出。团队成员共享稿件和站点额度。更换密码时，重新生成摘要、更新环境变量并重新部署，旧会话随即失效。
+浏览器访问 `http://localhost:3000`。未登录时会先跳转到 `/login`，输入团队账号和密码后返回原页面。每个浏览器独立保持登录 7 天，侧栏底部可退出。团队成员共享稿件和站点额度。修改账号或更新密码摘要并重新部署后，旧会话失效。
 
 ## 每日图片清理
 
@@ -248,6 +248,7 @@ npm run build
 
 | 变量名 | 必填 | 示例值 / 说明 |
 | --- | :---: | --- |
+| `TEAM_USERNAME` | 是 | 团队登录账号，区分大小写。 |
 | `TEAM_PASSWORD_HASH` | 是 | 在 backend 目录运行 `uv run python -m app.core.team_auth`，将等号右侧的摘要保存为生产环境 Secret。缺少有效摘要时工作台禁止登录。 |
 | `DATABASE_URL` | 是 | Neon / PostgreSQL 连接串（如 `postgresql://...sslmode=require`，后端会自动转为 `postgresql+psycopg://`；支持 `DATABASE_URL_POOLED` / `POSTGRES_URL`） |
 | `CRON_SECRET` | 可选 | 配置后可通过 `Authorization: Bearer <CRON_SECRET>` 鉴权调用 `POST /api/v1/sources/cron/fetch-due`，由外部 Cron 服务定时抓取到期 RSS 订阅源 |

@@ -252,7 +252,7 @@ export function AppShell({ children }: AppShellProps) {
             channel.postMessage('logout');
             channel.close();
           }
-          window.location.reload();
+          window.location.replace('/login');
         } catch {
           window.alert('退出失败，请检查网络后重试。');
         }
