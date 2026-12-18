@@ -13,7 +13,7 @@ from app.core.responses import ArticleStatus
 class WritingOptions(BaseModel):
     memory_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     report_image_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] = Field(
-        default_factory=list, max_length=12
+        default_factory=list
     )
 
 

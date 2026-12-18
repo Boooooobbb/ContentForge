@@ -116,6 +116,42 @@ def test_compares_all_reports_and_only_selects_real_images(client, monkeypatch):
     assert len(calls) == 2 and sorted(loaded) == list("abcd")
 
 
+def test_all_useful_picks_survive_large_reports_and_multiple_batches(client, monkeypatch):
+    sizes = []
+
+    async def read(path):
+        names = range(146) if path.endswith("/a") else []
+        return '<meta name="description" content="图集">' + "".join(
+            f'<img src="/api/img-proxy?u=https://example.org/{i}.png" alt="{i}">'
+            for i in names
+        )
+
+    async def preview(client, thumbnail, limit):
+        number = int(thumbnail.rsplit("/", 1)[1].split(".")[0])
+        # An identical image across the batch boundary must only be shown once.
+        return _png((0 if number == 144 else number, 0, 0))
+
+    async def compare(prompt, content, *, max_tokens, draft_layout):
+        assert "最多三张" not in prompt and not draft_layout
+        captions = json.loads(content[0]["text"])["图集"]
+        sizes.append(len(captions))
+        assert max_tokens >= 40 * len(captions)
+        return {"picks": [{"index": c["index"], "reason": c["图注"]} for c in captions]}
+
+    model = OpenAICompatibleLLMClient("test", "https://example.org/v1", "vision")
+    monkeypatch.setattr(stories, "story", _story)
+    monkeypatch.setattr(stories, "brief", stories._load_brief)
+    monkeypatch.setattr(stories, "_read", read)
+    monkeypatch.setattr(rec, "read_preview", preview)
+    monkeypatch.setattr(model, "_call_json", compare)
+    monkeypatch.setattr(rec, "get_llm_client", lambda: model)
+    result = client.post(PATH, json={}).json()["data"]
+    assert sorted(sizes) == [1, 144]
+    assert result["image_count"] == 145 and result["skipped_images"] == 0
+    assert [item["reason"] for item in result["items"]] == [str(i) for i in [*range(144), 145]]
+    assert result["items"][-1]["url"] == "https://example.org/145.png"
+
+
 def test_no_pictures_no_model_call(client, monkeypatch):
     async def brief(key):
         return {"images": [{**_photo(key, "red"), "thumbnail": "http://127.0.0.1/"}]}

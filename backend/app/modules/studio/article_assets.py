@@ -114,7 +114,7 @@ class ImageBatch:
             async with semaphore:
                 self.files[url] = await fetch_image(url, self.sources[url])
 
-        await asyncio.gather(*(load(url) for url in pending[:24]))
+        await asyncio.gather(*(load(url) for url in pending))
 
     def persist(self, db: Session, article_id: int) -> dict[str, str]:
         if self.files or self.existing:

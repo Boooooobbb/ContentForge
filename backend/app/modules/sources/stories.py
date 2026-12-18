@@ -193,7 +193,7 @@ class _ItemParser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
-        if tag == "img" and len(self.images) < 60:
+        if tag == "img":
             url = _original_image(values)
             if url:
                 src = values["src"] or ""

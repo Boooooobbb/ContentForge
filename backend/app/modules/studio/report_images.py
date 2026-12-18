@@ -77,7 +77,7 @@ async def vision_parts(images: list[ReportImage], materials: list[Material]) -> 
         return []
     refs = {m.id: i for i, m in enumerate(materials, 1)}
     limit = asyncio.Semaphore(4)
-    # Keep the inline payload bounded even with twelve picks and three parallel drafts.
+    # Share the inline byte budget across all picks and reuse the parts for every draft.
     per_image = min(3_000_000, 9_000_000 // len(images))
 
     async def load(image: ReportImage) -> str:

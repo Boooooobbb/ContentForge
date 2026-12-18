@@ -124,7 +124,7 @@ function ImageChoice({ image, index, reportKey, picker }: {
         (checked ? 'border-[#016a71]' : 'border-stone-200 hover:border-teal-600')}>
         <input type="checkbox" className="absolute left-1.5 top-1.5 z-10 size-5 cursor-pointer accent-teal-700"
           checked={checked} aria-label={'插入报道图片 ' + index + ' ' + image.alt}
-          disabled={picker.disabled || (!checked && (!loaded || !!match || picker.selected.length >= 12))}
+          disabled={picker.disabled || (!checked && (!loaded || !!match))}
           onChange={() => picker.toggle({ reportKey, id: image.id, url: image.url })} />
         <ZoomImage className="h-24 w-full object-contain" src={image.url} thumbnail={image.thumbnail}
           alt={image.alt || '报道图片 ' + index}

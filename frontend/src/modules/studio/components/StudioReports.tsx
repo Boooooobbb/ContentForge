@@ -123,13 +123,12 @@ export function useStudioReports(id: number | undefined, initialKeys?: string[])
       }
       setReused(!!cached);
       setRecommendations(result);
-      if (result.items.length) {
-        setImages(prev => {
-          const manual = prev.filter(item => !item.automatic);
-          const additions = result.items.filter(item => !manual.some(p => p.url === item.url));
-          return [...manual, ...additions.slice(0, 12 - manual.length).map(item => ({ ...item, automatic: true }))];
-        });
-      }
+      setImages(prev => {
+        const manual = prev.filter(item => !item.automatic);
+        const selected = new Set(manual.map(item => item.url));
+        const additions = result.items.filter(item => !selected.has(item.url));
+        return [...manual, ...additions.map(item => ({ ...item, automatic: true }))];
+      });
     } catch (e) {
       if (!controller.signal.aborted) setRecommendError(e instanceof Error ? e.message : '推荐失败，请重试');
     } finally {
@@ -230,8 +229,8 @@ export function StudioReports({ timeline, disabled: busy, context }: {
       {story && !missing && (
         <div className="space-y-2 border-b border-stone-200 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-1">
-            <button type="button" disabled={disabled || images.filter(i => !i.automatic).length >= 12}
-              title="用写作模型比较全部信源的图片，最多推荐 3 张并勾选对应报道，保留手选图"
+            <button type="button" disabled={disabled}
+              title="比较全部信源的图片，按内容推荐并勾选对应报道，保留手选图"
               className="inline-flex items-center gap-1.5 rounded-lg bg-teal-50 px-2.5 py-2 font-medium text-teal-800 hover:bg-teal-100 disabled:opacity-60"
               onClick={() => void recommend(context)}>
               {recommending ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
@@ -239,8 +238,8 @@ export function StudioReports({ timeline, disabled: busy, context }: {
             </button>
             <span role="status" className="text-[11px] text-stone-500">
               {result && !recommending
-                ? (reused ? '已复用 · ' : result.report_count + ' 篇 · ') + '比较 ' + result.image_count + ' 张'
-                : preparing && !recommending ? '正在整理原图…' : '全部信源 · 最多 3 张'}
+                ? (reused ? '已复用 · ' : '比较 ' + result.image_count + ' 张 · ') + '推荐 ' + result.items.length + ' 张'
+                : preparing && !recommending ? '正在整理原图…' : '全部信源 · 按需推荐'}
             </span>
           </div>
           {recommendError && <p role="alert" className="text-red-700">{recommendError}</p>}
@@ -261,7 +260,7 @@ export function StudioReports({ timeline, disabled: busy, context }: {
                     </span>
                     <input type="checkbox" checked={checked} aria-label={'选用推荐图 ' + item.reason}
                       className="size-4 shrink-0 accent-teal-700"
-                      disabled={disabled || (!checked && (!!match || images.length >= 12))}
+                      disabled={disabled || (!checked && !!match)}
                       onChange={() => toggleImage(item)} />
                   </label>
                 </div>

@@ -55,6 +55,25 @@ def payload(client, monkeypatch):
     return {"topic_id": 1, "template_id": 1, "material_ids": [mid], "report_image_ids": ["a" * 64]}
 
 
+def test_large_selection_survives_generation_archiving_and_rewrite(client, payload, monkeypatch):
+    images = {f"{i:064x}": {"url": f"https://example.org/{i}.png"} for i in range(26)}
+    with contextmanager(app.dependency_overrides[get_db])() as db:
+        db.get(ReportImages, payload["material_ids"][0]).images = images
+        db.commit()
+
+    async def fetch(url, thumbnail):
+        return "image/png", png()
+
+    monkeypatch.setattr(article_assets, "fetch_image", fetch)
+    payload["report_image_ids"] = list(images)
+    payload["variant_count"] = 1
+    article = client.post(BASE + "/generate", json=payload).json()["data"]
+    assert article["content_markdown"].count("/assets/") == len(images)
+    path = f"{BASE}/articles/{article['id']}/regenerate"
+    rewritten = client.post(path, json={"variant_count": 1, "report_image_ids": list(images)})
+    assert rewritten.json()["data"]["content_markdown"].count("/assets/") == len(images)
+
+
 def test_stream_assets_are_durable_reused_and_deleted_with_article(client, payload, monkeypatch):
     downloads = []
 

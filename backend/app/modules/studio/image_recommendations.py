@@ -1,4 +1,4 @@
-"""Compare AIHOT report previews in one multimodal request, retaining only verified originals."""
+"""Compare AIHOT report previews in batches, retaining only verified originals."""
 
 import asyncio
 import base64
@@ -21,7 +21,8 @@ from app.modules.sources import stories
 from app.modules.studio.report_images import read_preview
 from app.modules.studio.schemas import ImageRecommendationRequest
 
-_MAX_IMAGES = 144
+# Keep each vision request within nine full contact sheets. Never trim the result.
+_BATCH_SIZE = 144
 
 
 def _tile(data: bytes) -> Image.Image | None:
@@ -63,10 +64,15 @@ def _sheets(tiles: list[Image.Image]) -> list[str]:
 
 
 @dataclass
-class Gallery:
-    counts: dict[str, int]
+class Batch:
     copies: list[list[dict[str, Any]]]
     sheets: list[str]
+
+
+@dataclass
+class Gallery:
+    counts: dict[str, int]
+    batches: list[Batch]
 
 
 # Cache only public AIHOT inputs. No writing context, provider or AI output crosses requests.
@@ -109,8 +115,8 @@ async def _build_gallery(event: dict[str, Any]) -> Gallery:
             {**img, "reportKey": report["key"], "source": report["source"]}
             for img in detail["images"]
         ]
-        # These first rows always fit the round-robin budget, even if every outlet has photos.
-        for item in group[: _MAX_IMAGES // len(reports)]:
+        # Start the first batch while slower reports are still being fetched.
+        for item in group[: _BATCH_SIZE // len(reports)]:
             schedule(item)
         return group
 
@@ -126,32 +132,39 @@ async def _build_gallery(event: dict[str, Any]) -> Gallery:
             for item in row:
                 if item:
                     by_url.setdefault(item["url"], []).append(item)
-        candidates = list(by_url.values())[:_MAX_IMAGES]
-        for copies in candidates:
-            schedule(copies[0])
-
-    tiles, unique = [], {}
-    skipped = len(by_url) - len(candidates)
-    for copies in candidates:
-        tile = downloads[copies[0]["url"]].result()
-        if tile is None:
-            skipped += 1
-            continue
-        digest = hashlib.sha256(tile.tobytes()).digest()
-        if digest not in unique:
-            unique[digest] = []
-            tiles.append(tile)
-        unique[digest].extend(copies)
+        candidates = list(by_url.values())
+        unique: dict[bytes, list[dict[str, Any]]] = {}
+        batches = []
+        skipped = 0
+        for start in range(0, len(candidates), _BATCH_SIZE):
+            group = candidates[start : start + _BATCH_SIZE]
+            for copies in group:
+                schedule(copies[0])
+            tiles, originals = [], []
+            for copies in group:
+                tile = await downloads.pop(copies[0]["url"])
+                if tile is None:
+                    skipped += 1
+                    continue
+                digest = hashlib.sha256(tile.tobytes()).digest()
+                if digest in unique:
+                    # Keep all publishers even when the first copy was in an earlier batch.
+                    unique[digest].extend(copies)
+                    continue
+                unique[digest] = copies
+                tiles.append(tile)
+                originals.append(copies)
+            if tiles:
+                batches.append(Batch(originals, await run_in_threadpool(_sheets, tiles)))
 
     read = len(reports) - groups.count(None)
     counts = {
         "report_count": read,
-        "image_count": len(tiles),
+        "image_count": len(unique),
         "skipped_reports": max(len(reports), event["report_count"]) - read,
         "skipped_images": skipped,
     }
-    sheets = await run_in_threadpool(_sheets, tiles) if tiles else []
-    return Gallery(counts, list(unique.values()), sheets)
+    return Gallery(counts, batches)
 
 
 async def _gallery(material_id: int, event: dict[str, Any]) -> Gallery:
@@ -166,7 +179,7 @@ async def _gallery(material_id: int, event: dict[str, Any]) -> Gallery:
     async def build():
         try:
             gallery = await _build_gallery(event)
-            if gallery.sheets:
+            if gallery.batches:
                 partial = gallery.counts["skipped_images"] or gallery.counts["skipped_reports"]
                 _cache[key] = (time.monotonic() + (30 if partial else 180), gallery)
                 _cache.move_to_end(key)
@@ -198,7 +211,7 @@ async def recommend(
     ready = time.monotonic()
     picks = []
     result = {"items": picks, **gallery.counts}
-    if not gallery.sheets:
+    if not gallery.batches:
         return result
 
     primary = {r["key"] for r in event["reports"] if r["primary"]}
@@ -208,38 +221,45 @@ async def recommend(
         key = item["reportKey"]
         return key not in selected, key not in primary
 
-    # Match syndicated copies to the user's choices after preparing the shared sheets.
-    images = [min(copies, key=priority) for copies in gallery.copies]
     context = {
         "事件": event["title"],
         "摘要": event["summary"][:1000],
         "标题": payload.title,
         "写作角度": payload.personal_viewpoint,
         "提纲": payload.outline,
-        "图集": [
-            {"index": i, "信源": item["source"][:80], "图注": item["alt"][:80]}
-            for i, item in enumerate(images, 1)
-        ],
     }
     model = get_llm_client()
-    suggestions = await model.recommend_images(context, gallery.sheets)
+    limit = asyncio.Semaphore(2)
+
+    async def compare(batch: Batch):
+        # Each sheet group is numbered locally. Resolve only against its verified originals.
+        images = [min(copies, key=priority) for copies in batch.copies]
+        captions = [
+            {"index": i, "信源": item["source"][:80], "图注": item["alt"][:80]}
+            for i, item in enumerate(images, 1)
+        ]
+        async with limit:
+            suggestions = await model.recommend_images({**context, "图集": captions}, batch.sheets)
+        used = set()
+        valid = []
+        for suggestion in suggestions:
+            if not isinstance(suggestion, dict):
+                continue
+            index, reason = suggestion.get("index"), suggestion.get("reason")
+            if type(index) is not int or not 1 <= index <= len(images) or index in used:
+                continue
+            if not isinstance(reason, str) or not reason.strip():
+                continue
+            used.add(index)
+            valid.append({**images[index - 1], "reason": reason.strip()[:80]})
+        if suggestions and not valid:
+            raise HTTPException(502, "模型返回的图片编号或理由无效，请重试。")
+        return valid
+
+    for group in await asyncio.gather(*(compare(batch) for batch in gallery.batches)):
+        picks.extend(group)
     if response is not None:
         response.headers["Server-Timing"] = (
             f"prepare;dur={(ready - start) * 1000:.0f}, vision;dur={(time.monotonic() - ready) * 1000:.0f}"
         )
-    used = set()
-    for suggestion in suggestions:
-        if not isinstance(suggestion, dict):
-            continue
-        index, reason = suggestion.get("index"), suggestion.get("reason")
-        if type(index) is not int or not 1 <= index <= len(images) or index in used:
-            continue
-        if not isinstance(reason, str) or not reason.strip():
-            continue
-        used.add(index)
-        picks.append({**images[index - 1], "reason": reason.strip()[:80]})
-        if len(picks) == 3:
-            break
-    if suggestions and not picks:
-        raise HTTPException(502, "模型返回的图片编号或理由无效，请重试。")
     return result
