@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.core.database import get_db
 from app.core.llm import OpenAICompatibleLLMClient
-from app.core.models import DraftSnapshot
+from app.core.models import DraftSnapshot, RuntimeKV
 from app.main import app
 from app.modules.studio import router, service
 from app.modules.studio.schemas import StudioGenerateRequest
@@ -31,7 +31,7 @@ TEMPLATE = {
     "tone_style": "克制、务实",
     "forbidden_words": ["颠覆", "震撼"],
 }
-VARIANT_LABELS = ["方案 A · 事实深挖版", "方案 B · 观点犀利版", "方案 C · 实战清单版"]
+VARIANT_LABELS = ["方案 A · 事实深挖版", "方案 B · 观点犀利版"]
 
 
 def _ok(response: httpx.Response) -> Any:
@@ -86,14 +86,14 @@ def _annotate(
 def test_mock_drafts_have_distinct_angles_and_grounded_citations() -> None:
     adapter = MockLLMClient()
     drafts = asyncio.run(adapter.generate_draft_variants(TOPIC, MATERIALS, TEMPLATE, variant_count=4))
-    assert [draft["id"] for draft in drafts] == ["var_1", "var_2", "var_3"]
+    assert [draft["id"] for draft in drafts] == ["var_1", "var_2"]
     assert [draft["label"] for draft in drafts] == VARIANT_LABELS
-    assert len({draft["angle_summary"] for draft in drafts}) == 3
-    assert len({draft["title"] for draft in drafts}) == 3
-    assert len({draft["content_markdown"].split("\n\n")[1] for draft in drafts}) == 3
-    assert len({tuple(draft["outline"]) for draft in drafts}) == 3
-    assert "1. 记录当前任务" in drafts[2]["content_markdown"]
+    assert len({draft["angle_summary"] for draft in drafts}) == 2
+    assert len({draft["title"] for draft in drafts}) == 2
+    assert len({draft["content_markdown"].split("\n\n")[1] for draft in drafts}) == 2
+    assert len({tuple(draft["outline"]) for draft in drafts}) == 2
     for draft in drafts:
+        assert len(draft["title_options"]) == 3
         assert "## 事实核对\n\n" in draft["content_markdown"]
         assert "颠覆" not in json.dumps(draft, ensure_ascii=False)
         assert all(f"[{i}]" in draft["content_markdown"] for i in (1, 2))
@@ -114,7 +114,7 @@ def test_openai_runs_variants_concurrently_and_retries_only_failed_slot(
             payload = json.loads(user)
             slot = payload["variant_id"]
             calls[slot] += 1
-            if len(calls) == 3:
+            if len(calls) == 2:
                 all_started.set()
             await all_started.wait()
             assert "禁用词" in system and max_tokens >= 4000
@@ -135,10 +135,10 @@ def test_openai_runs_variants_concurrently_and_retries_only_failed_slot(
         return await asyncio.wait_for(adapter.generate_draft_variants(TOPIC, MATERIALS, TEMPLATE), 3)
 
     drafts = asyncio.run(run())
-    assert calls == {"var_1": 1, "var_2": 2, "var_3": 1}
-    assert [draft["title"] for draft in drafts] == ["var_1", "var_2", "var_3"]
+    assert calls == {"var_1": 1, "var_2": 2}
+    assert [draft["title"] for draft in drafts] == ["var_1", "var_2"]
     assert drafts[1]["outline"] == ["开头"]
-    assert drafts[2]["content_markdown"] == "# var_3\n\n正文 [1][2]"
+    assert drafts[1]["content_markdown"] == "# var_2\n\n正文 [1][2]"
     assert [cite["material_id"] for cite in drafts[0]["citations"]] == [21, 34]
 
 
@@ -154,14 +154,14 @@ def test_stream_exposes_first_saved_draft_before_the_others_and_preserves_edits(
     monkeypatch.setattr(service, "get_llm_client", lambda: adapter)
 
     async def run() -> None:
-        gates = {slot: asyncio.Event() for slot in ("var_1", "var_3")}
+        release_first_slot = asyncio.Event()
         calls = Counter()
 
         async def fake_call(_system, user, **_kwargs):
             slot = json.loads(user)["variant_id"]
             calls[slot] += 1
-            if slot in gates:
-                await gates[slot].wait()
+            if slot == "var_1":
+                await release_first_slot.wait()
             return {"title_options": [slot], "outline": ["开头"], "content_markdown": f"正文 {slot}"}
 
         monkeypatch.setattr(adapter, "_call_json", fake_call)
@@ -180,22 +180,20 @@ def test_stream_exposes_first_saved_draft_before_the_others_and_preserves_edits(
             saved = _ok(client.put(path, json={
                 "expected_updated_at": first["updated_at"], "content_markdown": "手动编辑",
             }))
-            gates["var_1"].set()
+            release_first_slot.set()
             assert json.loads(await anext(events))["variant"]["id"] == "var_1"
             switched = _ok(client.post(path + "/select-variant", json={
                 "expected_updated_at": saved["updated_at"], "variant_id": "var_1",
             }))
-            gates["var_3"].set()
-            assert json.loads(await anext(events))["variant"]["id"] == "var_3"
             assert json.loads(await anext(events)) == {"done": True}
             current = _ok(client.get(f"{STUDIO}/context?article_id={first['id']}"))["article"]
             assert current["updated_at"] == switched["updated_at"]
             assert current["selected_variant_id"] == "var_1"
-            assert [v["id"] for v in current["draft_variants"]] == ["var_1", "var_2", "var_3"]
+            assert [v["id"] for v in current["draft_variants"]] == ["var_1", "var_2"]
             assert current["draft_variants"][1]["content_markdown"] == "手动编辑"
             originals = db.get(DraftSnapshot, (first["id"], 1)).originals
-            assert len(originals) == 3 and originals["var_2"]["content_markdown"] == "正文 var_2"
-            assert calls == {"var_1": 1, "var_2": 1, "var_3": 1}
+            assert len(originals) == 2 and originals["var_2"]["content_markdown"] == "正文 var_2"
+            assert calls == {"var_1": 1, "var_2": 1}
         finally:
             await events.aclose()
             sessions.close()
@@ -218,12 +216,12 @@ def test_stream_regeneration_keeps_successful_variants_on_partial_failure(
     monkeypatch.setattr(service, "get_llm_client", lambda: adapter)
     response = client.post(f"{article_path}/regenerate?stream=true", json={})
     assert response.headers["content-type"].startswith("application/x-ndjson")
-    first, second, end = [json.loads(line) for line in response.iter_lines() if line]
+    first, end = [json.loads(line) for line in response.iter_lines() if line]
     assert first["article"]["generation_count"] == 2
-    assert second["variant"]["id"] == "var_3" and end == {"done": True}
-    saved = _ok(client.post(article_path + "/select-variant", json={"variant_id": "var_3"}))
-    assert saved["content_markdown"] == "新正文 var_3"
-    assert len(saved["draft_variants"]) == 2
+    assert end == {"done": True}
+    saved = _ok(client.get(f"{STUDIO}/context?article_id={first['article']['id']}"))["article"]
+    assert saved["content_markdown"] == "新正文 var_1"
+    assert [v["id"] for v in saved["draft_variants"]] == ["var_1"]
     error = client.post(f"{article_path}/regenerate?stream=true", json={"template_id": 999999})
     assert "error" in error.json()
 
@@ -349,14 +347,33 @@ def test_single_variant_legacy_mock_and_regenerate_clear_annotations(
     assert len(regenerated["draft_variants"]) == 2
     assert "缩短开头" in regenerated["content_markdown"]
     assert regenerated["annotations"] == _ok(client.get(f"{path}/annotations")) == []
-    assert client.post(f"{path}/regenerate", json={"variant_count": 4}).status_code == 422
+    assert client.post(f"{path}/regenerate", json={"variant_count": 3}).status_code == 422
+
+
+def test_saved_third_variant_remains_selectable_until_regeneration(client: TestClient) -> None:
+    article = _generate(client)
+    assert len(article["draft_variants"]) == 2
+    path = f"{STUDIO}/articles/{article['id']}"
+    sessions = app.dependency_overrides[get_db]()
+    try:
+        db = next(sessions)
+        row = db.get(RuntimeKV, f"studio_variants:{article['id']}")
+        legacy = {**row.value["items"][0], "id": "var_3", "label": "方案 C", "content_markdown": "旧稿"}
+        row.value = {**row.value, "items": [*row.value["items"], legacy]}
+        db.commit()
+    finally:
+        sessions.close()
+    selected = _ok(client.post(f"{path}/select-variant", json={"variant_id": "var_3"}))
+    assert selected["content_markdown"] == "旧稿"
+    regenerated = _ok(client.post(f"{path}/regenerate", json={}))
+    assert [v["id"] for v in regenerated["draft_variants"]] == ["var_1", "var_2"]
 
 
 def test_annotation_create_list_validate_and_delete(client: TestClient, article_path: str) -> None:
     path = f"{article_path}/annotations"
     _ok(client.post(f"{article_path}/select-variant", json={"variant_id": "var_2"}))
     first = _annotate(client, article_path, " 原句 ", 5, " 克制 ")
-    second = _annotate(client, article_path, "另一段", 15, variant_id="var_3")
+    second = _annotate(client, article_path, "另一段", 15, variant_id="var_1")
     assert first["id"].startswith("ann_") and len(first["id"]) == 14
     assert first["selected_text"] == " 原句 "
     assert first["comment"] == "克制"
@@ -400,7 +417,7 @@ def test_apply_uses_nearest_span_preserves_citations_and_shifts_offsets(
     _ok(client.put(article_path, json={"content_markdown": original}))
     annotation = _annotate(client, article_path, selected, original.rindex(selected), "案例")
     next_annotation = _annotate(client, article_path, tail, working.index(tail))
-    foreign = _annotate(client, article_path, tail, working.index(tail), variant_id="var_3")
+    foreign = _annotate(client, article_path, tail, working.index(tail), variant_id="var_2")
 
     url = f"{article_path}/annotations/{annotation['id']}/apply"
     applied = _ok(client.post(url, json={"content_markdown": working, "comment": "精简"}))

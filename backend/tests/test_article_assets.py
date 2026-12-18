@@ -88,7 +88,8 @@ def test_stream_assets_are_durable_reused_and_deleted_with_article(client, paylo
     path = f"{BASE}/articles/{article['id']}"
     url = f"http://testserver{path}/assets/{article_assets.key(URL)}"
     assert url in article["content_markdown"]
-    assert all(url in e["variant"]["content_markdown"] for e in events[1:3])
+    assert len(events) == 3 and events[-1] == {"done": True}
+    assert url in events[1]["variant"]["content_markdown"]
     assert downloads == [(URL, PROXY)]
     assert client.get(url).content == png()
     assert url in client.post(path + "/export-wechat").json()["data"]["html"]
@@ -124,7 +125,7 @@ def test_repair_preserves_all_text_and_offsets(client, payload, monkeypatch):
     online = True
     params = {"expected_updated_at": article["updated_at"]}
     result = client.post(path + "/archive-images", params=params).json()["data"]
-    assert result["changed_bodies"] == 4 and not result["failed"]
+    assert result["changed_bodies"] == 1 + len(article["draft_variants"]) and not result["failed"]
     assert client.post(path + "/archive-images", params=params).status_code == 409
     stored = client.get(BASE + "/context", params={"article_id": article["id"]}).json()["data"]["article"]
     url = f"http://testserver{path}/assets/{article_assets.key(URL)}"
@@ -167,10 +168,9 @@ def test_only_last_reference_releases_original_and_undo_swaps_files(client, with
     # One occurrence remains in this body. A staged picker asset is also safe.
     assert client.put(path, json={"content_markdown": f"![]({url})\n\n![]({url})"}).is_success
     assert client.put(path, json={"content_markdown": f"前言\n\n![]({url})"}).is_success
-    for slot in ("var_2", "var_3"):
-        assert client.put(path, json={"content_markdown": "保留文字"}).is_success
-        assert client.get(url).status_code == client.get(replacement).status_code == 200
-        active = client.post(path + "/select-variant", json={"variant_id": slot}).json()["data"]
+    assert client.put(path, json={"content_markdown": "保留文字"}).is_success
+    assert client.get(url).status_code == client.get(replacement).status_code == 200
+    active = client.post(path + "/select-variant", json={"variant_id": "var_2"}).json()["data"]
     change = {"content_markdown": f"![]({replacement})", "expected_updated_at": article["updated_at"]}
     assert client.put(path, json=change).status_code == 409
     assert client.get(url).content == png()
@@ -260,7 +260,7 @@ def test_full_rewrite_releases_images_from_inactive_angles_only(client, with_ima
     assert client.post(path + "/select-variant", json={"variant_id": "var_2"}).is_success
     assert client.get(old).is_success and client.get(generated).is_success
     result = client.post(path + "/regenerate", json=payload).json()["data"]
-    assert len(result["draft_variants"]) == 3
+    assert len(result["draft_variants"]) == 2
     assert set(result["released_images"]) == {f"assets/{article_assets.key(SECOND)}", "images/img_old"}
     assert client.get(old).status_code == client.get(generated).status_code == 404
     assert client.get(reused).content == png()
@@ -280,16 +280,16 @@ def test_stream_cleanup_waits_for_last_angle_and_preserves_edits(client, with_im
     events = []
 
     def layout(body, *_args, **_kwargs):
-        return f"结尾\n\n![]({URL})" if body.startswith("var_3") else body
+        return f"结尾\n\n![]({URL})" if body.startswith("var_2") else body
 
     def receive(event):
         events.append(event)
-        assert client.get(unused).status_code == (200 if len(events) < 3 else 404)
+        assert client.get(unused).status_code == (200 if "article" in event else 404)
         assert client.get(late).content == client.get(edited).content == png()
         if "article" in event:
             assert late not in event["article"]["content_markdown"]
             assert client.put(path, json={"content_markdown": f"手动编辑\n\n![]({edited})"}).is_success
-        elif len(events) == 2:
+        else:
             assert client.post(path + "/select-variant", json={"variant_id": event["variant"]["id"]}).is_success
 
     monkeypatch.setattr(service, "insert_images", layout)
@@ -297,7 +297,7 @@ def test_stream_cleanup_waits_for_last_angle_and_preserves_edits(client, with_im
         asyncio.run(service.regenerate_article_draft(
             db, article["id"], StudioRegenerateRequest(), receive, asset_origin="http://testserver",
         ))
-    assert len(events) == 3 and late in events[-1]["variant"]["content_markdown"]
+    assert len(events) == 2 and late in events[-1]["variant"]["content_markdown"]
     assert events[-1]["released_images"] == ["images/img_old"]
     current = client.get(BASE + "/context", params={"article_id": article["id"]}).json()["data"]["article"]
     assert current["selected_variant_id"] == events[1]["variant"]["id"]
@@ -310,7 +310,7 @@ def test_interrupted_rewrite_defers_cleanup_until_successful_retry(client, with_
     original = adapter._call_json
 
     async def fail_last(system, user, **kwargs):
-        if json.loads(user)["variant_id"] == "var_3":
+        if json.loads(user)["variant_id"] == "var_2":
             raise httpx.ReadTimeout("timeout")
         return await original(system, user, **kwargs)
 
@@ -318,13 +318,13 @@ def test_interrupted_rewrite_defers_cleanup_until_successful_retry(client, with_
     request = {"report_image_ids": ["b" * 64]}
     endpoint = path + "/regenerate?stream=true"
     partial = [json.loads(line) for line in client.post(endpoint, json=request).iter_lines() if line]
-    assert len(partial) == 3 and partial[-1] == {"done": True}
+    assert len(partial) == 2 and partial[-1] == {"done": True}
     assert client.get(old).content == png()
     assert client.put(path, json={"content_markdown": "重试前保存"}).is_success
     monkeypatch.setattr(adapter, "_call_json", original)
     complete = [json.loads(line) for line in client.post(endpoint, json=request).iter_lines() if line]
-    assert len(complete) == 4
-    assert "released_images" not in complete[0]["article"] and "released_images" not in complete[1]
-    assert complete[2]["released_images"] == [f"assets/{article_assets.key(URL)}"]
+    assert len(complete) == 3 and complete[-1] == {"done": True}
+    assert "released_images" not in complete[0]["article"]
+    assert complete[1]["released_images"] == [f"assets/{article_assets.key(URL)}"]
     assert client.get(old).status_code == 404
     assert client.get(path + "/assets/" + article_assets.key(SECOND)).content == png()

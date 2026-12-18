@@ -23,6 +23,7 @@ from app.core.draft_quality import (
 )
 from app.core.model_settings import active_provider, model_http_client
 from app.core.prompts import (
+    MAX_DRAFT_VARIANTS,
     VARIANT_BLUEPRINTS,
     build_deconstruct_article_prompt,
     build_draft_prompt,
@@ -119,14 +120,14 @@ class LLMClient(ABC):
         template: dict[str, Any],
         personal_viewpoint: str = "",
         instruction: str = "",
-        variant_count: int = 3,
+        variant_count: int = MAX_DRAFT_VARIANTS,
         *,
         length_preset: str = "standard",
         style_preset: str = "balanced",
         image_parts: list[dict[str, Any]] | None = None,
         on_variant: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Generate full drafts from up to three distinct editorial angles."""
+        """Generate full drafts from distinct editorial angles."""
 
     @abstractmethod
     async def revise_selection(
@@ -863,14 +864,14 @@ class OpenAICompatibleLLMClient(LLMClient):
         template: dict[str, Any],
         personal_viewpoint: str = "",
         instruction: str = "",
-        variant_count: int = 3,
+        variant_count: int = MAX_DRAFT_VARIANTS,
         *,
         length_preset: str = "standard",
         style_preset: str = "balanced",
         image_parts: list[dict[str, Any]] | None = None,
         on_variant: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> list[dict[str, Any]]:
-        count = max(1, min(3, variant_count))
+        count = max(1, min(MAX_DRAFT_VARIANTS, variant_count))
         forbidden = template.get("forbidden_words") or []
         citations = _draft_citations(materials)
         indexed_materials = [

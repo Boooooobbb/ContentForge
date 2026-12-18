@@ -79,7 +79,7 @@ def test_wechat_drafts_use_facts_without_feed_byline_or_duplicated_summary():
     bundles = [prompts.build_draft_prompt(TOPIC, materials, TEMPLATE)]
     bundles.extend(
         prompts.build_variant_prompt(i, TOPIC, materials, TEMPLATE, instruction="写给一线编辑")
-        for i in range(3)
+        for i in range(prompts.MAX_DRAFT_VARIANTS)
     )
     for bundle in bundles:
         assert "围绕一个读者问题" in bundle.system_prompt
@@ -119,7 +119,7 @@ def test_default_wechat_length_for_every_generation_path() -> None:
     assert standard["word_range"] == (3800, 4200)
     single = prompts.build_draft_prompt(TOPIC, MATERIALS, TEMPLATE)
     assert "4000 字" in single.user_prompt and single.max_tokens >= 10000
-    for index in range(3):
+    for index in range(prompts.MAX_DRAFT_VARIANTS):
         variant = prompts.build_variant_prompt(index, TOPIC, MATERIALS, TEMPLATE)
         payload = json.loads(variant.user_prompt)
         assert payload["writing_controls"]["length_preset"] == "standard"
@@ -129,6 +129,24 @@ def test_default_wechat_length_for_every_generation_path() -> None:
         other = prompts.build_draft_prompt(TOPIC, MATERIALS, TEMPLATE, length_preset=preset)
         assert other.max_tokens == 6000
         assert "4000 字" not in other.user_prompt
+
+
+def test_draft_angles_keep_author_voice_without_fixed_paragraph_quotas() -> None:
+    viewpoint = "我更关心这次计时算没算上终审？"
+    kwargs = {"personal_viewpoint": viewpoint, "style_preset": "conversational"}
+    single = prompts.build_draft_prompt(TOPIC, MATERIALS, {}, **kwargs)
+    variants = [prompts.build_variant_prompt(i, TOPIC, MATERIALS, {}, **kwargs) for i in (0, 1)]
+    facts, opinion = [json.loads(v.user_prompt)["editorial_brief"] for v in variants]
+    assert "先写素材里一处具体变化" in facts and "开篇直接回答" not in facts
+    assert "开篇直接回答" in opinion and "先写素材里一处具体变化" not in opinion
+    for bundle in (single, *variants):
+        assert viewpoint in bundle.user_prompt
+        assert "不要把疑问写成定论" in bundle.system_prompt
+        assert "不替作者编造亲测经历" in bundle.system_prompt
+        assert "素材不足时允许写短" in bundle.user_prompt
+        assert "36–42" not in bundle.user_prompt
+        assert "低门槛互动问题" not in bundle.user_prompt
+        assert "说白了" not in bundle.user_prompt
 
 
 @pytest.mark.parametrize(
@@ -210,7 +228,7 @@ def test_variant_prompt_preserves_json_contract_and_uses_the_requested_angle() -
     assert payload["materials"][1]["content"] == MATERIALS[1]["content"]
     assert MATERIALS[1]["content"] not in payload["editorial_brief"]
     with pytest.raises(ValueError, match="Unsupported variant index"):
-        prompts.build_variant_prompt(3, TOPIC, MATERIALS, TEMPLATE)
+        prompts.build_variant_prompt(2, TOPIC, MATERIALS, TEMPLATE)
 
 
 def test_selection_prompt_keeps_legacy_json_keys_and_sparse_refs() -> None:
@@ -318,6 +336,20 @@ def test_quality_distinguishes_concrete_contrasts_from_generic_cliches() -> None
     assert _score(inflated, "anti_ai_cliche") == 80
 
 
+def test_quality_flags_repeated_prose_frames_without_counting_examples() -> None:
+    draft = {"title": "这意味着什么", "title_options": [], "outline": [], "citations": [{"ref_index": 1}]}
+    first = "这意味着，省下的不是终审时间，而是排版时间。"
+    second = "**这意味着**编辑核对的不是初稿，而是校样。[1]"
+    third = "这意味着，影响交付的不是排版，而是终审。"
+    examples = f"## {third}\n\n> {third}\n\n- {third}\n\n```text\n{third}\n```"
+    normal = evaluate_draft_quality(**draft, content_markdown=f"{first}\n\n{second}\n\n{examples}")
+    assert normal["cliche_hits"] == []
+    repeated = evaluate_draft_quality(**draft, content_markdown=f"{first}\n\n{second}\n\n{third}")
+    assert repeated["cliche_hits"] == ["多段以“这意味着”开头", "反复用“不是……而是……”"]
+    assert _score(repeated, "anti_ai_cliche") < _score(normal, "anti_ai_cliche")
+    assert repeated["cited_refs"] == normal["cited_refs"] == [1]
+
+
 def test_quality_does_not_count_a_list_as_a_single_wall_of_text() -> None:
     body = "\n".join(f"{idx}. " + "核对实际发布记录。" * 8 for idx in range(1, 6))
     report = evaluate_draft_quality(
@@ -363,7 +395,7 @@ def test_variant_scrubs_all_display_fields_and_sanitizes_the_editorial_plan() ->
         MATERIALS[1],
     ]
     result = llm._draft_variant(
-        2, draft, llm._draft_citations(materials), TEMPLATE["forbidden_words"]
+        1, draft, llm._draft_citations(materials), TEMPLATE["forbidden_words"]
     )
     assert result["title"] == "复盘"
     assert result["outline"] == ["流程"]
@@ -441,7 +473,7 @@ def test_deepseek_chat_payload_temperatures_are_isolated_across_concurrent_slots
             assert data["response_format"] == {"type": "json_object"}
             temperature = llm._REQUEST_TEMPERATURE.get()
             started[slot] = (data["temperature"], temperature)
-            if len(started) == 4:
+            if len(started) == 3:
                 all_started.set()
             await all_started.wait()
             assert llm._REQUEST_TEMPERATURE.get() == temperature
@@ -463,7 +495,7 @@ def test_deepseek_chat_payload_temperatures_are_isolated_across_concurrent_slots
             ),
             timeout=3,
         )
-        assert [draft["id"] for draft in drafts] == ["var_1", "var_2", "var_3"]
+        assert [draft["id"] for draft in drafts] == ["var_1", "var_2"]
         assert clusters[0]["title"] == "选题"
         assert llm._REQUEST_TEMPERATURE.get() == 0.4
         return started
@@ -471,7 +503,6 @@ def test_deepseek_chat_payload_temperatures_are_isolated_across_concurrent_slots
     assert asyncio.run(run()) == {
         "var_1": (0.65, 0.65),
         "var_2": (0.80, 0.80),
-        "var_3": (0.68, 0.68),
         "cluster": (0.4, 0.4),
     }
 
@@ -674,6 +705,7 @@ def test_studio_persists_controls_and_refreshes_quality_on_edit_annotation_and_s
         client.post(f"{STUDIO}/generate", json={**params, "length_preset": "long"}).status_code
         == 422
     )
+    assert client.post(f"{STUDIO}/generate", json={**params, "variant_count": 3}).status_code == 422
     generated = _ok(
         client.post(
             f"{STUDIO}/generate",

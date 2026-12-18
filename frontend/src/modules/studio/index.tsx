@@ -54,7 +54,7 @@ import {
   type SaveArticlePayload,
 } from './api';
 import { draftCharCount, insertImage, lastImageRemoved } from './components/previewImages';
-import { mergeDraftVariants, remainingImages } from './draftStream';
+import { DRAFT_VARIANT_SLOTS, mergeDraftVariants, remainingImages } from './draftStream';
 import { DraftEditorPane, type FocusSelectionRequest } from './components/DraftEditorPane';
 import { SourceTracePane } from './components/SourceTracePane';
 import { FocusAnnotationsDrawer, type StudioAnnotationsPanelProps } from './components/StudioAnnotationsPanel';
@@ -214,7 +214,7 @@ export function StudioPage() {
   const [leftPaneOpen, setLeftPaneOpen] = useState<boolean>(true);
   const [rightPaneOpen, setRightPaneOpen] = useState<boolean>(true);
   const [leftTab, setLeftTab] = useState<'sources' | 'setup'>('sources');
-  const [rightTab, setRightTab] = useState<StudioInspectorTab>('assistant');
+  const [rightTab, setRightTab] = useState<StudioInspectorTab>('images');
   const [mobilePane, setMobilePane] = useState<'left' | 'center' | 'right'>(
     'center',
   );
@@ -245,7 +245,6 @@ export function StudioPage() {
 
   // Async action states
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
-  const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
   const [progress, setProgress] = useState<{
     variants: DraftVariant[];
     pending: boolean;
@@ -272,7 +271,7 @@ export function StudioPage() {
   }, []);
   const isCurrentMutation = useCallback(() => articleMutation.current === contextVersion.current, []);
 
-  const actionsDisabled = loading || isGenerating || isRegenerating || isSaving ||
+  const actionsDisabled = loading || isGenerating || isSaving ||
     isExportingWechat || isSwitchingVariant || isCreatingAnnotation || applyingAnnotationId !== null ||
     isApplyingAllAnnotations || annotationAction !== null;
   const selectedVariantId = article?.selected_variant_id ?? null;
@@ -283,11 +282,7 @@ export function StudioPage() {
         : variant,
     );
   }, [progress, article?.draft_variants, selectedVariantId, draftTitle, draftOutline, draftMarkdown]);
-  const pendingVariants = Boolean(progress?.pending && draftVariants.length < 3);
-  const activeVariant = useMemo(
-    () => draftVariants.find((v) => v.id === selectedVariantId),
-    [draftVariants, selectedVariantId],
-  );
+  const pendingVariants = Boolean(progress?.pending && draftVariants.length < DRAFT_VARIANT_SLOTS.length);
   const annotations = article?.annotations ?? EMPTY_ANNOTATIONS;
   const activeVariantAnnotations = useMemo(() => annotations.filter((annotation) =>
     selectedVariantId === null || annotation.variant_id === selectedVariantId,
@@ -565,8 +560,8 @@ export function StudioPage() {
         variants.push(event.variant);
         setProgress({ variants: [...variants], pending: true });
       }
-      if (version === contextVersion.current && variants.length < 3) {
-        setFeedback({ variant: 'warning', message: `已保存 ${variants.length} 套初稿，其余方案未生成成功。` });
+      if (version === contextVersion.current && variants.length < DRAFT_VARIANT_SLOTS.length) {
+        setFeedback({ variant: 'warning', message: `已保存 ${variants.length} 套初稿，另一套生成失败。` });
       }
     } catch (err) {
       if (version === contextVersion.current) {
@@ -644,53 +639,6 @@ export function StudioPage() {
     } finally {
       articleMutation.current = null;
       setIsGenerating(false);
-    }
-  };
-
-  const handleRegenerateArticle = async (nextTemplateId: number | null, instruction?: string) => {
-    if (!selectedCount) {
-      showSources();
-      setFeedback({ variant: 'error', message: '请至少选择一条参考素材。' });
-      return;
-    }
-    if (!article || actionsDisabled || pendingVariants || timeline.recommending || !startArticleMutation()) return;
-    const targetTemplate =
-      activeTemplates.find((t) => t.id === nextTemplateId) ?? selectedTemplate;
-
-    setIsRegenerating(true);
-    setFeedback(null);
-    try {
-      const res = await startStudioDraft(
-        {
-          template_id: nextTemplateId ?? undefined,
-          personal_viewpoint: personalViewpoint.trim(),
-          instruction,
-          material_ids: await resolveMaterialIds(),
-          report_image_ids: reportImageIds,
-          length_preset: lengthPreset,
-          style_preset: stylePreset,
-        },
-        article.id,
-      );
-      if (!isCurrentMutation()) return;
-      invalidateCache('studio:');
-      invalidateCache('articles:');
-      if (nextTemplateId !== null) setSelectedTemplateId(nextTemplateId);
-      applyArticleToEditor(res.data);
-      void followDraft(res);
-      setFeedback({
-        variant: 'success',
-        message: (instruction
-          ? `已按补充指令重新起草，当前为 v${res.data.generation_count}。`
-          : `已切换模板「${targetTemplate?.name ?? ''}」重写初稿，当前为 v${res.data.generation_count}。`) + imageFeedback(res.data),
-      });
-    } catch (err) {
-      if (!isCurrentMutation()) return;
-      const msg = err instanceof Error ? err.message : '重写初稿失败';
-      setFeedback({ variant: 'error', message: msg });
-    } finally {
-      articleMutation.current = null;
-      setIsRegenerating(false);
     }
   };
 
@@ -1275,8 +1223,8 @@ export function StudioPage() {
               <button
                 type="button"
                 onClick={() => setRightPaneOpen((prev) => !prev)}
-                title={rightPaneOpen ? '收起右侧助手栏' : '展开右侧助手栏'}
-                aria-label={rightPaneOpen ? '收起右侧助手栏' : '展开右侧助手栏'}
+                title={rightPaneOpen ? '收起配图与标注栏' : '展开配图与标注栏'}
+                aria-label={rightPaneOpen ? '收起配图与标注栏' : '展开配图与标注栏'}
                 aria-pressed={rightPaneOpen}
                 className={`hidden h-7 w-7 items-center justify-center rounded-[6px] transition-colors lg:inline-flex ${
                   rightPaneOpen
@@ -1387,7 +1335,7 @@ export function StudioPage() {
             items={[
               { value: 'left', label: '素材', count: selectedCount },
               { value: 'center', label: '正文' },
-              { value: 'right', label: '助手' },
+              { value: 'right', label: '配图与标注' },
             ]}
           />
         </div>
@@ -1502,7 +1450,7 @@ export function StudioPage() {
                       value={personalViewpoint}
                       readOnly={actionsDisabled}
                       onChange={(e) => setPersonalViewpoint(e.target.value)}
-                      placeholder="例如：真正拖慢更新速度的不是文笔，而是缺少模板与素材拆开管理..."
+                      placeholder="写一句你会对同行说的话。比如「我更关心省下的十分钟，算没算上最后那轮校对？」"
                       className="w-full resize-none rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[13px] font-normal leading-[1.5] text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
                     />
                   </div>
@@ -1566,7 +1514,9 @@ export function StudioPage() {
                       onClick={() => void handleGenerateDraft()}
                       className="w-full"
                     >
-                      {pendingVariants ? '其余方案生成中…' : article ? '按当前选择重生成 3 套方案' : '生成 3 套初稿方案'}
+                      {pendingVariants ? '另一套方案生成中…' : article
+                        ? `按当前选择重生成 ${DRAFT_VARIANT_SLOTS.length} 套方案`
+                        : `生成 ${DRAFT_VARIANT_SLOTS.length} 套初稿方案`}
                     </Button>
                   </div>
                 </div>
@@ -1619,7 +1569,7 @@ export function StudioPage() {
             />
           </section>
 
-          {/* RIGHT PANE: Copilot / AI Image / Title Options / Outline Inspector */}
+          {/* Right pane: images and annotations */}
           {!focusMode && (
             <aside
               className={[
@@ -1630,16 +1580,8 @@ export function StudioPage() {
             >
               <StudioInspectorPane
                 article={article}
-                qualityReport={activeVariant?.quality_report ?? article?.quality_report}
-                editorialPlan={activeVariant?.editorial_plan ?? article?.editorial_plan}
-                activeTemplates={activeTemplates}
-                selectedTemplate={selectedTemplate}
                 draftTitle={draftTitle}
                 draftOutline={draftOutline}
-                personalViewpoint={personalViewpoint}
-                isRegenerating={isRegenerating}
-                pendingVariants={pendingVariants}
-                actionsDisabled={actionsDisabled || timeline.recommending}
                 activeTab={rightTab}
                 annotationPanel={annotationPanel}
                 openAnnotationCount={openAnnotationCount}
@@ -1647,18 +1589,8 @@ export function StudioPage() {
                 articleImages={articleImages}
                 isGeneratingImage={isGeneratingImage}
                 onTabChange={setRightTab}
-                onTitleChange={setDraftTitle}
-                onOutlineChange={setDraftOutline}
-                onPersonalViewpointChange={setPersonalViewpoint}
-                onRegenerateWithTemplate={(tplId) =>
-                  void handleRegenerateArticle(tplId)
-                }
-                onRegenerateWithInstruction={(inst) =>
-                  void handleRegenerateArticle(selectedTemplateId, inst)
-                }
                 onGenerateImage={handleGenerateImage}
                 onInsertImageMarkdown={handleInsertImageMarkdown}
-                onGoToTemplates={() => navigate('/templates')}
               />
             </aside>
           )}

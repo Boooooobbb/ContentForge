@@ -24,11 +24,8 @@ LENGTH_PRESETS: dict[str, dict[str, Any]] = {
         "label": "精炼快读",
         "description": "900–1300 字，短平快重点直击，适合早报速评与即时决策",
         "word_range": (900, 1300),
-        "paragraph_target": "10–14 个短段，每段 55–110 字，控制在 3 分钟内读完",
         "instruction": (
-            "全文字数严格控制在 900–1300 字（不含空白）。删掉所有背景铺垫与寒暄，"
-            "前 120 字直接抛出核心变化与判断；正文聚焦 2–3 个高信息密度小节，每段 2–3 句，"
-            "结尾用 1–2 条立刻可执行的动作收束。"
+            "直接写最影响读者的变化，只留理解它所需的背景。能用一句话说明的，不另起一节。"
         ),
     },
     "standard": {
@@ -37,12 +34,9 @@ LENGTH_PRESETS: dict[str, dict[str, Any]] = {
         "description": "约 4000 字，围绕读者问题，用关键事实讲清变化、影响和取舍",
         "word_range": (3800, 4200),
         "max_tokens": 10000,
-        "paragraph_target": "约 36–42 个自然段，每段通常 90–120 字，段落长短交错",
         "instruction": (
-            "公众号正文以 4000 字为目标，不计标题、大纲、空白、引用编号和图片标记。"
-            "按模板分配篇幅，开头和收尾合计约 400 字，中间各节合计约 3600 字。"
-            "围绕读者最关心的一个问题，写透变化的原因、对具体场景的影响和做决定时的取舍。"
-            "篇幅靠解释和分析展开，事实不足时允许缩短，禁止复述报道、重复表述或编造事实凑字数。"
+            "正文以 4000 字为目标。把篇幅留给最需要解释的地方，沿着一个具体问题写清原因、影响和取舍。"
+            "有分歧的细节可以多写，简单的事实一句带过。"
         ),
     },
     "deep": {
@@ -50,10 +44,8 @@ LENGTH_PRESETS: dict[str, dict[str, Any]] = {
         "label": "长文深拆",
         "description": "2200–3000 字，完整展开机理细节、反例边界与对比案例",
         "word_range": (2200, 3000),
-        "paragraph_target": "20–30 个自然段，每段 70–145 字，辅以分层列表与对比拆解",
         "instruction": (
-            "全文字数控制在 2200–3000 字（不含空白）。完整展开底层机理与输入/处理/输出细节，"
-            "用一个有依据的具体场景检验结论，写清反例、适用边界和需要人工判断的环节。"
+            "选一个有记录的案例，说明关键环节如何运作。用素材里确实存在的限制或反例检验结论。"
         ),
     },
 }
@@ -71,17 +63,17 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
         "label": "口语松弛",
         "description": "像一线从业者在和同行复盘聊天，短句、口语过渡、少书面官腔",
         "instruction": (
-            "采用一线从业者私下复盘聊天的口吻：多用短句与日常动词，用自然的问答或转折推进"
-            "（例如「说白了」「有意思的是」「顺着往下看」），坚决去掉公文腔、汇报腔与学术长定语。"
+            "像给熟悉业务的同事解释一件事。用日常动词，拆开过长的定语。"
+            "省去客套话，不靠口头禅、连续设问或假装亲历来拉近距离。"
         ),
     },
     "sharp": {
         "id": "sharp",
         "label": "犀利克制",
-        "description": "开头反常识切入，观点边界分明，不模棱两可，用事实反驳而非情绪化",
+        "description": "明确表达取舍，用事实解释判断成立的条件",
         "instruction": (
-            "开篇直接戳破流行共识的盲区，观点边界清晰（明确写出「什么成立、什么不成立」），"
-            "拒绝和稀泥与「各有优劣」式废话；用素材中的反差数字、耗时或取舍事实立论，全程冷静克制，不靠感叹号煽情。"
+            "点出最容易被忽略的代价或限制，明确写出自己的取舍。"
+            "用事实支撑判断，证据有限就缩小结论，不预设大家都想错了。"
         ),
     },
     "pragmatic": {
@@ -126,8 +118,7 @@ CATEGORY_CRAFT_PLAYBOOKS: dict[str, dict[str, str]] = {
             "切忌回溯行业十年历史或空泛背景铺陈。"
         ),
         "structural_fusion": (
-            "把模板的「事实 / 原因 / 行动」压缩进紧凑的早报阅读流：小标题必须改写为具体信息增量"
-            "（如「降价 50% 之后，真正变的是工程成本线」），严禁直接抄写「一、核心事实」这类标签。"
+            "把事实和原因放在一起说清。小标题点明变化，避免「一、核心事实」这类标签。"
         ),
         "detail_standard": (
             "只保留与读者判断有关的生效时间、价格、耗时、版本或使用反馈，并给出必要的比较基准。"
@@ -137,11 +128,10 @@ CATEGORY_CRAFT_PLAYBOOKS: dict[str, dict[str, str]] = {
         "category": "deep_dive",
         "label": "深度拆解",
         "pacing": (
-            "具体业务卡点切入 → 先破常见误区 → 分层拆解可复用机制（输入/处理/输出） → 主动交代失效边界与人工校准点。"
+            "抓住一次具体操作或一个业务难题，顺着实际过程追问原因。哪里容易出错，就在哪里多解释一步。"
         ),
         "structural_fusion": (
-            "遵循模板 argument_slots 的逻辑递进，但用具体动作和因果改写小标题；"
-            "段落之间用一句话交代因果咬合，读起来像作者亲手复盘出的长文而非按槽填空。"
+            "保留模板的论证顺序，用具体动作和因果改写小标题。能直接接续的段落省去过渡句。"
         ),
         "detail_standard": (
             "用真实耗时对比、步骤分工、开源结构或团队复盘数字代替「效率极大提升」「架构非常强大」等抽象概括。"
@@ -151,7 +141,7 @@ CATEGORY_CRAFT_PLAYBOOKS: dict[str, dict[str, str]] = {
         "category": "tool_review",
         "label": "工具实测",
         "pacing": (
-            "前 3 句先给「值不值得试、适合谁」的结论 → 交代测试场景与上手门槛 → 摊开真实亮点与明显短板 → 分人群选型建议。"
+            "围绕一次实际任务解释工具适合谁，哪一步省事，哪一步仍需人工处理。只有产品说明时明确归因给发布方。"
         ),
         "structural_fusion": (
             "像帮同行朋友判断工具是否值得用，小标题直接点出具体能力或短板，"
@@ -166,12 +156,10 @@ CATEGORY_CRAFT_PLAYBOOKS: dict[str, dict[str, str]] = {
         "category": "opinion_clash",
         "label": "观点对垒",
         "pacing": (
-            "并排抛出当下最尖锐的两种对立判断 → 先把正方最硬的合理性讲透（Steelman） → "
-            "再切反方忽视的现实摩擦与代价 → 给出跳出二选一的判断坐标。"
+            "找出双方分歧最具体的地方，解释各自关心的代价。按证据分配篇幅，不必让两边各占一半。"
         ),
         "structural_fusion": (
-            "避免贴标签式的「正方认为 / 反方认为」，而是展示同一变化在不同约束条件下的分化；"
-            "结尾落到可自检的判断维度，并抛出自然评论区问题。"
+            "把双方对同一件事的判断放在一起比较。指出哪条事实会影响取舍，不替任何一方虚构动机。"
         ),
         "detail_standard": (
             "正反双方论据均须挂靠素材中的公开复盘、社区讨论或调研数字 [n]，严禁虚构「某业内人士表示」。"
@@ -184,35 +172,27 @@ VARIANT_BLUEPRINTS: tuple[dict[str, Any], ...] = (
     {
         "id": "var_1",
         "label": "方案 A · 事实深挖版",
-        "angle_summary": "从一个关键细节切入，讲透变化如何影响读者",
+        "angle_summary": "从一处具体变化写起，追到它对当事人的影响",
         "temperature": 0.65,
         "editorial_focus": (
-            "【切入角度：事实深挖版】找一个足以改变读者判断的细节开篇。把它放回具体场景，"
-            "解释变化怎样发生、会改变谁的做法、还有什么限制。只在数字能说明问题时使用，并说清比较条件。"
+            "【切入角度：事实深挖版】先写素材里一处具体变化，点出谁做了什么。"
+            "沿着这件事往下追，解释哪个环节变了、谁受到影响，再给出判断。"
+            "有可比的前后数据再作对照，保留比较条件。"
         ),
     },
     {
         "id": "var_2",
         "label": "方案 B · 观点犀利版",
-        "angle_summary": "从容易误判的细节切入，解释判断的依据和适用条件",
+        "angle_summary": "先给出作者的判断，再用事实检验它在什么条件下成立",
         "temperature": 0.80,
         "editorial_focus": (
-            "【切入角度：观点犀利版】从读者容易误解的一个细节切入，尽早表明作者判断。"
-            "用事实解释这个判断在什么条件下成立，回应最有力的质疑。不要为制造冲突虚构流行观点。"
-        ),
-    },
-    {
-        "id": "var_3",
-        "label": "方案 C · 实战清单版",
-        "angle_summary": "从一个具体选择切入，讲清何时值得行动、何时应该暂缓",
-        "temperature": 0.68,
-        "editorial_focus": (
-            "【切入角度：实战清单版】从读者要做的一个具体决定切入，带着读者走完一次选择。"
-            "写清先看什么、什么情况下值得行动、何时应该暂缓。只有确有操作依据时才写步骤，"
-            "材料不足时给判断方法，不虚构操作过程或亲测经历。"
+            "【切入角度：观点犀利版】开篇直接回答读者面临的一个选择，优先保留作者自己的判断和措辞。"
+            "选出最能检验这个判断的事实，讲清在什么条件下会改变主意。"
+            "没有个人观点时，只给证据能支撑的判断。不要为制造冲突虚构流行观点。"
         ),
     },
 )
+MAX_DRAFT_VARIANTS = len(VARIANT_BLUEPRINTS)
 
 
 # 36 authentic Chinese AI-isms / filler phrases kept strictly orthogonal to template forbidden_words.
@@ -294,13 +274,16 @@ WECHAT_EDITORIAL_CRAFT_RULES: str = """【给微信公众号读者写一篇可�
 把筛出的事实按读者关心的问题分组，在 editorial_plan 中给每一节分配证据。一节可以综合多条线索，同一事实只讲一次。核验过程留在正文之外。
 
 【写给读者的正文】
-开篇从读者熟悉的场景、一个具体困惑或影响选择的反差切入，前两段说清发生了什么、与读者有什么关系。让不了解前情的人也能跟上。
-每节推进一个新问题。讲清关键事实如何影响具体的人、动作、成本或选择，用因果和场景自然衔接。把数字翻译成实际含义，说明结论的边界。结尾回应开头，留下有用的判断、行动建议或值得继续追问的问题。
+开头就写这件事独有的细节或判断。假如换个选题也能原样使用这段开场，就删掉它，从下一句开始。
+把动作写给读者看。比如要说「效率提升」，先查清谁省了哪一步、计时包不包括复核。素材只给了耗时，就写耗时，不猜省时原因。
+个人观点里有具体用词、疑问或保留意见时，保留原意和语气，让事实回应它。不要把疑问写成定论，不替作者编造亲测经历、对话或心理活动。
 禁止逐家复述报道、按媒体或发稿时间串联段落、罗列出处、展示资料核对过程。避免“综合多家媒体”“两篇报道都提到”“现有摘要没有说明”“从这些素材可以看出”等编辑口吻。只在责任归属、直接引语或尚未证实的说法确有必要时点明主体。不能把厂商自述写成公认事实，不能冒充亲身体验。
-交稿前逐段检查。删掉媒体名和报道时间后若只剩材料清单，就改写为对读者问题的解释。没有新信息或新判断的段落直接删去。
+按意思分段，长短随内容变化。举例、解释和判断可放在一起，不必每节都先提问、列三点、再总结。模板里的写作指令不要写进正文。
+写到问题得到回答就停。模板要求互动时，围绕文章里确有分歧的选择来问，避免泛泛征求评论。
 
-【表达与排版】
-吸收模板的开篇方式和论证顺序。用具体、有信息量的 ## 小标题，避免模板标签、占位符、来源清单、图源及署名。手机端每段通常 2–4 句，长短交错，只加粗少量关键判断。标题给出三个不同切口，避免夸张和套话。遵守模板禁用词。"""
+【交稿前通读，不输出修改过程】
+检查相邻段落是否反复用「这意味着」起头或套用「不是……而是……」。保留必要的对比，其余直接写具体变化。删去重复解释、空泛升华和没有新信息的段落。
+吸收模板的开篇方式和论证顺序。用具体的 ## 小标题，避免模板标签、占位符、来源清单、图源及署名。只加粗少量关键判断。标题给出三个不同切口，避免夸张和套话。遵守模板禁用词。"""
 
 
 _CATEGORY_LABELS: dict[str, str] = {
@@ -453,7 +436,7 @@ def compile_editorial_brief(
     # Tier-1 overrides first so the model anchors on author stance and micro-loop edits immediately.
     tier1_lines: list[str] = []
     if personal_viewpoint.strip():
-        tier1_lines.append(f"- **个人核心观点（必须贯穿立论）**：{personal_viewpoint.strip()}")
+        tier1_lines.append(f"- **作者原话（保留判断或疑问的语气，不能当作事实来源）**：{personal_viewpoint.strip()}")
     if instruction.strip():
         tier1_lines.append(f"- **本轮精修 / 调优指令**：{instruction.strip()}")
     if tier1_lines:
@@ -476,8 +459,9 @@ def compile_editorial_brief(
     word_min, word_max = length_cfg["word_range"]
     control_lines = [
         (
-            f"- **篇幅档位**：{length_cfg['label']}（目标 {word_min}–{word_max} 字；"
-            f"{length_cfg['paragraph_target']}）——{length_cfg['instruction']}"
+            f"- **篇幅档位**：{length_cfg['label']}（正文目标 {word_min}–{word_max} 字，"
+            f"不计标题、大纲、空白、引用编号和图片标记）。{length_cfg['instruction']}"
+            "素材不足时允许写短，禁止重复或编造事实凑字数。"
         ),
         f"- **表达风格**：{style_cfg['label']}——{style_cfg['instruction']}",
     ]
@@ -503,8 +487,8 @@ def compile_editorial_brief(
     # 4. Unpacked Template Blueprint
     raw_hook = template.get("opening_hook")
     opening_hook = raw_hook if isinstance(raw_hook, dict) else {}
-    hook_type = str(opening_hook.get("hook_type") or "现象反差 + 核心判断先行")
-    hook_instr = str(opening_hook.get("writing_instruction") or "前 3 句点明核心变化与判断。")
+    hook_type = str(opening_hook.get("hook_type") or "直接切入")
+    hook_instr = str(opening_hook.get("writing_instruction") or "从关键事实或作者判断写起。")
     try:
         hook_words = int(opening_hook.get("suggested_words") or 130)
     except (TypeError, ValueError):
@@ -514,7 +498,7 @@ def compile_editorial_brief(
     formula_text = (
         "\n".join(f"  {i}. {f}" for i, f in enumerate(formulas, start=1))
         if formulas
-        else "  1. 【事件/热点】：【核心变化】背后最值得关注的 3 个信号"
+        else "  标题写清文章里具体的变化、判断或读者疑问。"
     )
 
     raw_slots = list(template.get("argument_slots") or [])
@@ -529,7 +513,7 @@ def compile_editorial_brief(
             f"  {idx}. 逻辑位置「{name}」｜推进目标：{logic or '承上启下展开事实与分析'}"
             + (f"｜写法细则：{guidance}" if guidance else "")
         )
-    slots_text = "\n".join(slot_lines) if slot_lines else "  1. 按「事实锚点 → 因果拆解 → 实操行动」自然推进"
+    slots_text = "\n".join(slot_lines) if slot_lines else "  按读者理解这件事所需的顺序展开。"
 
     forbidden = [str(w).strip() for w in (template.get("forbidden_words") or []) if str(w).strip()]
     forbidden_text = "、".join(forbidden) if forbidden else "无额外指定"
@@ -540,7 +524,7 @@ def compile_editorial_brief(
         template.get("case_citation_rules") or "所有核心事实句末标 [1]/[2]，严禁脱离素材杜撰。"
     )
     ending_action = str(
-        template.get("ending_action") or "用可复用清单或低门槛互动问题收尾。"
+        template.get("ending_action") or "落在最后一个有用的细节或判断上，不另写总结。"
     )
 
     tpl_lines = [
@@ -595,10 +579,10 @@ def _draft_json_schema_instructions(*, require_distinct_angle: bool = False) -> 
         '      {"section": "本节要回答的问题", "refs": [1, 2], "key_fact": "去重后的关键事实及它对读者的意义"}\n'
         "    ]\n"
         "  },\n"
-        '  "title_options": ["事实收益型标题", "反差思辨型标题", "场景实操型标题"],\n'
+        '  "title_options": ["紧扣本篇切入角度的标题", "从具体事实切入的另一标题", "从读者关心的问题切入的标题"],\n'
         '  "title": "主推标题（与 title_options[0] 保持一致，绝不残留【】占位符）",\n'
-        '  "outline": ["开篇钩子定位", "小节1标题：逻辑要点", "小节2标题：逻辑要点", "结尾收束"],\n'
-        '  "content_markdown": "微信公众平台排版级 Markdown 正文：直接以第一段开篇钩子起笔'
+        '  "outline": ["按正文顺序逐项写出各节的具体要点，条数随内容而定，不写结构标签"],\n'
+        '  "content_markdown": "适合手机阅读的 Markdown 正文，从第一段直接写起'
         '（不要重复输出 # 主标题，不要输出 > 模板骨架 等提示词元信息，也不要手动拼接参考来源附录）；'
         '用 ## 小标题推进同一个读者问题，给出具体、有依据的判断。"\n'
         "}"
@@ -655,7 +639,7 @@ def build_variant_prompt(
     length_preset: str = "standard",
     style_preset: str = "balanced",
 ) -> PromptBundle:
-    """Build one of the 3 differentiated draft variant prompts preserving JSON payload contracts."""
+    """Build a draft prompt for the requested editorial angle."""
     if not 0 <= index < len(VARIANT_BLUEPRINTS):
         raise ValueError(f"Unsupported variant index: {index}")
 

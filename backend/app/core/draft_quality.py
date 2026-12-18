@@ -29,6 +29,12 @@ _LIST_LINE_RE = re.compile(r"^(?:[-*+]|\d+\.)\s+", re.MULTILINE)
 _BOLD_RE = re.compile(r"\*\*[^*\n]+\*\*")
 _IMAGE_LINE_RE = re.compile(r"^!\[[^\]]*\]\([^)]+\)$")
 _HR_LINE_RE = re.compile(r"^(?:-{3,}|\*{3,})$")
+_PROSE_FRAMES = (
+    ("多段以“这意味着”开头", re.compile(r"^这意味着")),
+    ("多段以“说白了”开头", re.compile(r"^说白了")),
+    ("反复用“不是……而是……”", re.compile(r"不是[^。？！?!；\n]{1,45}而是")),
+    ("反复用“真正……的是……”", re.compile(r"真正[^，。？！?!；\n]{1,18}的是")),
+)
 _CJK_PUNCT_OR_CLOSE = set("。，！？；：、）》」』.,!?;:)")
 
 _DIMENSION_WEIGHTS: tuple[tuple[str, float], ...] = (
@@ -255,6 +261,21 @@ def _detect_cliches(
     return list(hits)[:8], total_occurrences
 
 
+def _repeated_frames(body: str, forbidden_tokens: list[str]) -> list[str]:
+    # A single contrast can be precise. Flag a pattern only across distinct prose
+    # paragraphs, excluding Markdown examples, lists and quoted passages.
+    prose = [
+        paragraph.replace("**", "")
+        for paragraph in _extract_paragraphs(_CITATION_RE.sub("", body))
+        if not paragraph.startswith((">", "“", "「")) and not _LIST_LINE_RE.match(paragraph)
+    ]
+    return [
+        label for label, pattern in _PROSE_FRAMES
+        if not _overlaps_forbidden(label, forbidden_tokens)
+        and sum(bool(pattern.search(paragraph)) for paragraph in prose) >= 3
+    ]
+
+
 def _clamp_score(value: float) -> int:
     return max(0, min(100, round(value)))
 
@@ -334,6 +355,8 @@ def evaluate_draft_quality(
     # Clichés, template leaks, and unreplaced placeholders
     headlines = list(dict.fromkeys([clean_title, *clean_options]))
     cliche_hits, total_cliche_occurrences = _detect_cliches("\n".join([*headlines, body]), forbidden_tokens)
+    repeated_frames = _repeated_frames(body, forbidden_tokens)
+    cliche_hits = [*repeated_frames, *cliche_hits][:8]
     remaining_forbidden_body = count_forbidden_hits([body], forbidden_tokens)
     remaining_forbidden_titles = count_forbidden_hits(
         [clean_title, *clean_options], forbidden_tokens
@@ -351,6 +374,7 @@ def evaluate_draft_quality(
     # 1. anti_ai_cliche
     anti_ai_score = 100
     anti_ai_score -= min(60, total_cliche_occurrences * 10)
+    anti_ai_score -= min(30, len(repeated_frames) * 15)
     if len(cliche_hits) > 2:
         anti_ai_score -= (len(cliche_hits) - 2) * 4
     anti_ai_score -= min(30, scrubbed_count * 8)
@@ -359,11 +383,11 @@ def evaluate_draft_quality(
     anti_ai_score -= min(20, len(body_placeholders) * 10)
     anti_ai_score = _clamp_score(anti_ai_score)
     if not (cliche_hits or scrubbed_count or remaining_forbidden_total or leaks or body_placeholders):
-        anti_ai_note = "未检出常见 AI 套话与模板禁用词，表达自然克制。"
+        anti_ai_note = "未检出常见套话、反复使用的句式或模板禁用词。"
     else:
         parts: list[str] = []
         if cliche_hits:
-            parts.append(f"检出 {len(cliche_hits)} 类常见 AI 套话")
+            parts.append(f"检出 {len(cliche_hits)} 类套话或重复句式")
         if scrubbed_count or remaining_forbidden_total:
             parts.append("存在触发模板禁用词风险")
         if leaks or body_placeholders:
@@ -597,7 +621,7 @@ def evaluate_draft_quality(
 
     suggestion_map = {
         "anti_ai_cliche": (
-            f"清理正文中的 AI 高频套话（如「{'、'.join(cliche_hits[:3])}」），改用具体动作与数据衔接。"
+            f"检查「{'、'.join(cliche_hits[:3])}」。保留必要的对比，其余直接写谁做了什么。"
             if cliche_hits
             else "排查模板提示符残留或禁用词替换痕，改写为更自然的一线口语。"
         ),
@@ -622,7 +646,7 @@ def evaluate_draft_quality(
         "headline_craft": (
             "彻底替换标题中残留的【】占位符，并补齐 3 条不同切口的备选标题。"
             if (title_placeholders or has_raw_brackets)
-            else "精炼主标题至 12–32 字，确保 3 条备选标题分别覆盖事实、反差与实操切口。"
+            else "精炼主标题至 12–32 字，三条备选标题各有侧重，避免夸大反差或收益。"
         ),
     }
 
@@ -633,7 +657,7 @@ def evaluate_draft_quality(
     ][:4]
     if not suggestions:
         suggestions = [
-            "成稿各项指标均已达标，建议重点打磨前两句钩子与文末互动提问后即可导出发布。"
+            "发布前再读一遍开头和结尾，删去换个选题也能照用的句子。"
         ]
 
     # Diagnostic labels and prose may themselves match a template's forbidden words.

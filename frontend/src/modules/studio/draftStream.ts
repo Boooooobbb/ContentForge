@@ -1,5 +1,11 @@
 import type { Article, DraftVariant, StudioGeneratedImage } from '@/shared/types';
 
+// Only new generations use these slots. Older articles keep every saved variant.
+export const DRAFT_VARIANT_SLOTS = [
+  { id: 'var_1', label: '方案 A' },
+  { id: 'var_2', label: '方案 B' },
+] as const;
+
 type ReleasedImages = { released_images?: string[] };
 type DraftEvent = { article: Article & ReleasedImages } | ({ variant: DraftVariant } & ReleasedImages)
   | { done: true } | { error: string };

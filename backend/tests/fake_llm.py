@@ -19,6 +19,7 @@ from app.core.llm import (
     _scrub_forbidden,
 )
 from app.core.prompts import (
+    MAX_DRAFT_VARIANTS,
     index_materials_for_prompt,
 )
 from app.core.responses import TemplateCategory
@@ -791,7 +792,7 @@ class MockLLMClient(LLMClient):
         template: dict[str, Any],
         personal_viewpoint: str = "",
         instruction: str = "",
-        variant_count: int = 3,
+        variant_count: int = MAX_DRAFT_VARIANTS,
         *,
         length_preset: str = "standard",
         style_preset: str = "balanced",
@@ -839,25 +840,9 @@ class MockLLMClient(LLMClient):
                     ("修正判断的条件", f"{summary or takeaway}\n\n如果前提变化，就重新评估结论。"),
                 ],
             ),
-            (
-                [f"{subject}：可执行的三步清单", f"{subject}的验证与避坑指南", f"怎样把{subject}用到工作中"],
-                f"想把「{subject}」用到工作中？挑一个每天会遇到的小任务，先做一次对照。",
-                [
-                    (
-                        "三步落地清单",
-                        (
-                            "1. 记录当前任务的基线。\n"
-                            f"2. 对照素材，选择一个可复现的环节。{refs}\n"
-                            "3. 比较试验前后的结果，记录适用条件。"
-                        ),
-                    ),
-                    ("用参考案例核对第二步", evidence),
-                    ("常见失误与验收", f"先在一个场景跑通，再扩展范围。{takeaway}"),
-                ],
-            ),
         ]
         variants = []
-        count = max(1, min(3, variant_count))
+        count = max(1, min(MAX_DRAFT_VARIANTS, variant_count))
         for index, (titles, opening, sections) in enumerate(schemes[:count]):
             template_sections = []
             for slot_index, (name, focus) in enumerate(slots):

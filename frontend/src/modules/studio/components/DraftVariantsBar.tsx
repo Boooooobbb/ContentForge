@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { Button } from '@/shared/components/ui';
 import type { DraftVariant } from '@/shared/types';
+import { DRAFT_VARIANT_SLOTS } from '../draftStream';
 import { draftCharCount } from './previewImages';
 
 interface DraftVariantsBarProps {
@@ -58,12 +59,12 @@ export function DraftVariantsBar({
       }
     >
       <div aria-label="初稿方案" role="group" className="flex flex-wrap items-center gap-1">
-        {(pending ? ['var_1', 'var_2', 'var_3'] : variants.map(v => v.id)).map((id, index) => {
+        {(pending ? DRAFT_VARIANT_SLOTS : variants).map(({ id, label }) => {
           const variant = variants.find(v => v.id === id);
           if (!variant) return (
             <span key={id} className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#d1d1cd] px-2 py-0.5 text-[12px] text-[#72706b]">
               <Loader2 size={12} className="animate-spin" aria-hidden />
-              方案 {'ABC'[index]}<span className="sr-only">生成中</span>
+              {label}<span className="sr-only">生成中</span>
             </span>
           );
           const active = variant.id === selectedVariantId;

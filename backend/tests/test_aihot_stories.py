@@ -115,7 +115,7 @@ def test_picked_report_images_in_variants_and_export(client, monkeypatch):
     invalid = {**payload, "report_image_ids": [images[0]["url"]]}
     assert client.post(generate, json=invalid).status_code == 422
     article = client.post(generate, json=payload).json()["data"]
-    assert len(article["draft_variants"]) == 3
+    assert len(article["draft_variants"]) == 2
     for variant in article["draft_variants"]:
         body = variant["content_markdown"]
         assert body.count(images[0]["url"]) == 1
@@ -235,7 +235,7 @@ def test_vision_uses_only_picks_once_and_honors_each_variant(client, monkeypatch
     result = client.post("/api/v1/studio/generate", json=payload)
     assert result.is_success, result.text
     article = result.json()["data"]
-    assert len(requests) == len(article["draft_variants"]) == 3
+    assert len(requests) == len(article["draft_variants"]) == 2
     assert sorted(downloads) == ["a", "b"]
     for messages, draft in zip(requests, article["draft_variants"], strict=True):
         assert "原图排版" in messages[0]["content"]
@@ -252,7 +252,7 @@ def test_vision_uses_only_picks_once_and_honors_each_variant(client, monkeypatch
     payload["variant_count"] = 1
     reject = True
     failed = client.post(path, json=payload)
-    assert failed.status_code == 502 and "图片输入" in failed.text and len(requests) == 4
+    assert failed.status_code == 502 and "图片输入" in failed.text and len(requests) == 3
     reject = False
     assert client.post(path, json=payload).is_success
     assert len(requests[-1][1]["content"]) == 5

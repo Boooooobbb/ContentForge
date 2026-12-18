@@ -1,6 +1,6 @@
 import { dedupeInFlight, getCached, invalidateCache, setCached } from '@/shared/cache';
 import { API_BASE, checkSession, extractErrorMessage, requestData } from '@/shared/api';
-import { readDraftEvents } from './draftStream';
+import { DRAFT_VARIANT_SLOTS, readDraftEvents } from './draftStream';
 import type {
   Article,
   ArticleAnnotation,
@@ -125,7 +125,7 @@ export async function startStudioDraft(
   const response = await fetch(`${API_BASE}/studio/${path}?stream=true`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...payload, variant_count: 3 }),
+    body: JSON.stringify({ ...payload, variant_count: DRAFT_VARIANT_SLOTS.length }),
   });
   checkSession(response);
   if (!response.ok) {

@@ -9,6 +9,7 @@ import {
   type Template,
 } from '@/shared/types';
 import { findNearestTextRange, toStudioOffset, type CreateAnnotationPayload } from '../api';
+import { DRAFT_VARIANT_SLOTS } from '../draftStream';
 import { DraftVariantsBar } from './DraftVariantsBar';
 import type { Story } from '@/shared/StoryDialog';
 import { ReportImagePicker } from './ReportImagePicker';
@@ -326,7 +327,7 @@ export function DraftEditorPane({
         <div className="mx-auto flex w-full max-w-[680px] flex-1 flex-col justify-center">
           <EmptyState
             title="尚未起草初稿 · 选好左侧素材与模板即可开始"
-            description={isGenerating ? '三套方案正在同时起草，最先完成的一套会自动打开。' : '根据所选素材和结构模板起草。生成后可直接编辑正文或预览图文排版。'}
+            description={isGenerating ? '正在同时起草，先完成的方案会自动打开。' : '一篇从事实写起，一篇先给出判断。生成后可对比两篇初稿，选择一篇继续编辑。'}
             action={
               <Button
                 variant="primary"
@@ -334,7 +335,7 @@ export function DraftEditorPane({
                 loading={isGenerating}
                 onClick={onGenerateFirstDraft}
               >
-                生成 3 套初稿方案
+                生成 {DRAFT_VARIANT_SLOTS.length} 套初稿方案
               </Button>
             }
           />
